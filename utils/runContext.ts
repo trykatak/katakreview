@@ -146,15 +146,11 @@ export interface ModelRegistry {
 }
 
 /**
- * KATAK SELFHOST: the GitHub App bot every katak run operates as —
- * `<KATAK_BOT_SLUG>[bot]`, the dispatcher's own App (upstream defaults to
- * pullfrog[bot]). until the dispatcher serves `GET /api/repo/:owner/:repo/run-context`
- * (LUPI-46) every run takes these defaults, so they must be katak's: the login
- * is the git author for commits and the login the review prompt and the
- * own-thread checks recognise. `KATAK_BOT_LOGIN` / `KATAK_BOT_USER_ID` override.
+ * katak's GitHub App bot (the dispatcher's `KATAK_BOT_SLUG`) and its user id: the identity a run
+ * takes until the dispatcher serves run-context (LUPI-46).
  */
-export const DEFAULT_BOT_LOGIN = process.env.KATAK_BOT_LOGIN?.trim() || "katak-review[bot]";
-export const DEFAULT_BOT_USER_ID = process.env.KATAK_BOT_USER_ID?.trim() || "332792006";
+export const DEFAULT_BOT_LOGIN = "katak-review[bot]";
+export const DEFAULT_BOT_USER_ID = "332792006";
 
 const defaultSettings: RepoSettings = {
   model: null,
