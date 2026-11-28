@@ -25,6 +25,7 @@ import {
 import {
   activateOpenAICompatibleSet,
   codexAllowed,
+  codexGranted,
   resolveAgent,
   resolveModel,
   resolveRunAgent,
@@ -490,8 +491,13 @@ export async function main(): Promise<MainResult> {
     await using gitAuthServer = await startGitAuthServer(tmpdir);
     setGitAuthServer(gitAuthServer);
 
+    // KATAK SELFHOST: `codexGranted` ORs the dispatch payload's `codexArm` into
+    // the grant until katak's dispatcher serves run-context (LUPI-46).
     const codexAgent = codexAllowed({
-      granted: runContext.repoSettings.codexHarness,
+      granted: codexGranted({
+        granted: runContext.repoSettings.codexHarness,
+        codexArm: payload.codexArm,
+      }),
       rollouts: payload.rollouts ?? [],
     });
     let resolvedModel = resolveModel({ slug: payload.model });

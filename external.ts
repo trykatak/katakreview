@@ -518,6 +518,17 @@ export interface WriteablePayload {
    * run row. a name this build does not know is ignored, so the server may run ahead of a release.
    */
   rollouts?: string[] | undefined;
+  /**
+   * KATAK SELFHOST: katak's dispatcher (`apps/dispatcher/src/webhook.ts`) stamps
+   * `codexArm: true` for orgs whose default credential is a Codex subscription.
+   * upstream removed the field in 0.1.141 in favour of
+   * `repoSettings.codexHarness` + the `no-codex` rollout, served by
+   * `GET /api/repo/:owner/:repo/run-context` — a route katak does not serve
+   * yet (LUPI-46), so the degraded default `codexHarness: false` would route
+   * those orgs to opencode. `codexGranted` (utils/agent.ts) ORs it into the
+   * grant until that endpoint ships; drop the field with the bridge then.
+   */
+  codexArm?: boolean | undefined;
 }
 
 // immutable payload type for agent execution
