@@ -184,6 +184,8 @@ Pass a JSON Schema via the `output_schema` input to make the agent's output requ
 
 `katakreview` is a fork of `pullfrog` (MIT) with the `PULLFROG_*` names renamed to `KATAK_*`. Set the `KATAK_*` spelling in your workflow's `env:` block; the `PULLFROG_*` spelling keeps working for workflows written before the rename, and the `KATAK_*` spelling works for every name upstream still reads under `PULLFROG_*` (`utils/legacyEnv.ts` mirrors both ways at start-up; the `KATAK_*` value wins when both are set).
 
+`uses: trykatak/katakreview@<ref>` needs no variable to start, whatever tag, branch or SHA you pin. Every ref runs the CLI bundled with the action, because `katakreview` is not published to npm. The first action step in a job installs the action's dependencies with `corepack pnpm install --frozen-lockfile --ignore-scripts`. On `ubuntu-latest` that takes about 10 seconds.
+
 | Variable | Effect |
 | --- | --- |
 | `API_URL` | katak API base. Defaults to `https://api.katak.review`; `https://` is enforced except for `localhost`. |
@@ -193,7 +195,7 @@ Pass a JSON Schema via the `output_schema` input to make the agent's output requ
 | `KATAK_CODENAV` | `1` / `0` forces the codenav rollout on or off. |
 | `KATAK_E2E_LENS_BUDGET_MS`, `KATAK_E2E_ACTIVITY_TIMEOUT_MS`, `KATAK_E2E_FIRST_EVENT_TIMEOUT_MS` | Watchdog budgets (subagent lens, activity, first event) for long-running runs. |
 | `KATAK_DISABLE_SECURITY_INSTRUCTIONS`, `KATAK_DISABLE_LEARNINGS_REFLECTION`, `KATAK_DISABLE_CHANGE_IMPACT` | Set to `1` to turn the named nudge off (testing and evaluation). |
-| `KATAK_FORCE_LOCAL_CLI` | `1` runs the bundled CLI instead of `npx katakreview@^<version>`. |
+| `KATAK_FORCE_LOCAL_CLI` | `1` always runs the bundled CLI. Set it for a checkout used as `uses: ./`, as `.github/workflows/katak.yml` does. Leave it unset with `uses: trykatak/katakreview@<ref>`. |
 | `KATAK_CONSOLE_URL` | Console base for links in run comments and errors. Defaults to `https://katak.review`. |
 
 Internal names (`KATAK_TEMP_DIR`, `KATAK_USAGE_SUMMARY_PATH`, `KATAK_MCP_PORT`, `KATAK_GATE_URL`, `KATAK_STATE_DIR`, `KATAK_BIN_NAME`) are set by the action or the CLI and are listed for completeness only.
