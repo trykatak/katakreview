@@ -32,6 +32,11 @@ export function orgProvidersUrl(owner: string): string {
   return `${base()}/orgs/${segment(owner)}/providers`;
 }
 
+/** where a run's user adds a provider key: their org's page, or the console home when the account is unknown. */
+export function providerKeysUrl(owner: string | undefined): string {
+  return owner ? orgProvidersUrl(owner) : consoleHomeUrl();
+}
+
 /** the org's console page: providers, subscriptions, analytics. */
 export function orgConsoleUrl(owner: string): string {
   return `${base()}/orgs/${segment(owner)}`;

@@ -6,7 +6,7 @@ import {
   TRIAL_FUNDED_USD_LIMIT,
   TRIAL_PROXY_DISPLAY_NAME,
 } from "../models.ts";
-import { consoleHomeUrl, orgProvidersUrl } from "./consoleUrl.ts";
+import { consoleHomeUrl, providerKeysUrl } from "./consoleUrl.ts";
 
 export const KATAK_DIVIDER = "<!-- KATAK_DIVIDER_DO_NOT_REMOVE_PLZ -->";
 
@@ -82,7 +82,7 @@ function formatModelLabel(params: {
   oss?: boolean | undefined;
   owner?: string | undefined;
 }): string {
-  const providerKeys = orgProvidersUrl(params.owner ?? "");
+  const providerKeys = providerKeysUrl(params.owner);
   const slugAlias = resolveDisplayAlias(params.model);
   const alias =
     slugAlias ??
@@ -158,10 +158,7 @@ function buildTrialDisclosure(params: {
   owner: string | undefined;
   creditsLeftUsd: number | undefined;
 }): string {
-  // SELFHOST (katak): the katak console, via the import-free `consoleUrl.ts`
-  // (this module is re-exported through `action/internal/index.ts` into CLIENT
-  // components and must not pull in node builtins).
-  const consoleUrl = params.owner ? orgProvidersUrl(params.owner) : consoleHomeUrl();
+  const consoleUrl = providerKeysUrl(params.owner);
   const left =
     params.creditsLeftUsd === undefined
       ? ""
