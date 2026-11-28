@@ -7,8 +7,8 @@ const KEYS = [
   "KATAK_MODEL",
   "PULLFROG_AGENT",
   "KATAK_AGENT",
-  "PULLFROG_OPENCODE_VERSION",
-  "KATAK_OPENCODE_VERSION",
+  "PULLFROG_E2E_LENS_BUDGET_MS",
+  "KATAK_E2E_LENS_BUDGET_MS",
 ] as const;
 
 async function loadShim(env: Partial<Record<(typeof KEYS)[number], string>>) {
@@ -43,9 +43,9 @@ describe("legacyEnv shim", () => {
   });
 
   it("mirrors KATAK_* to PULLFROG_* for names upstream reads under the old spelling", async () => {
-    const env = await loadShim({ KATAK_OPENCODE_VERSION: "1" });
-    expect(env.PULLFROG_OPENCODE_VERSION).toBe("1");
-    expect(env.KATAK_OPENCODE_VERSION).toBe("1");
+    const env = await loadShim({ KATAK_E2E_LENS_BUDGET_MS: "90000" });
+    expect(env.PULLFROG_E2E_LENS_BUDGET_MS).toBe("90000");
+    expect(env.KATAK_E2E_LENS_BUDGET_MS).toBe("90000");
   });
 
   it("leaves a PULLFROG_* value alone when KATAK_* is unset", async () => {

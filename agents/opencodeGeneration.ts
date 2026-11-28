@@ -40,7 +40,7 @@ type GenerationInput = { cwd: string; rollouts: readonly string[] };
 
 /**
  * Which OpenCode drives the run. V2 (`@opencode/cli`) is the default; V1 (`opencode-ai`) runs when
- * `PULLFROG_OPENCODE_VERSION=1` pins it, when the checkout carries code only V1 can run, or when the
+ * `KATAK_OPENCODE_VERSION=1` pins it, when the checkout carries code only V1 can run, or when the
  * server assigned the run to the `opencode-v1` rollout. Decided once per run: main.ts calls this with
  * the checkout before anything installs opencode. See wiki/opencode-v2.md.
  */
@@ -55,10 +55,10 @@ export function opencodeGeneration(
 }
 
 function decide(input: GenerationInput): { generation: OpencodeGeneration; reason: string } {
-  const pinned = process.env.PULLFROG_OPENCODE_VERSION?.trim();
-  if (pinned === "1") return { generation: 1, reason: "PULLFROG_OPENCODE_VERSION=1" };
-  if (pinned === "2") return { generation: 2, reason: "PULLFROG_OPENCODE_VERSION=2" };
-  if (pinned) log.warning(`» PULLFROG_OPENCODE_VERSION=${pinned} is not 1 or 2; ignoring it`);
+  const pinned = process.env.KATAK_OPENCODE_VERSION?.trim();
+  if (pinned === "1") return { generation: 1, reason: "KATAK_OPENCODE_VERSION=1" };
+  if (pinned === "2") return { generation: 2, reason: "KATAK_OPENCODE_VERSION=2" };
+  if (pinned) log.warning(`» KATAK_OPENCODE_VERSION=${pinned} is not 1 or 2; ignoring it`);
   for (const file of CONFIG_FILES) {
     const key = v2ConfigKey(readJsonc(join(input.cwd, file)));
     if (key) return { generation: 2, reason: `${file} sets V2's \`${key}\`` };

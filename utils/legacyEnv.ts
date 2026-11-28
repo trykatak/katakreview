@@ -11,8 +11,7 @@
  *    the new spelling always wins when both are set.
  * 2. `KATAK_X` → `PULLFROG_X` when unset (SELFHOST). Upstream code that
  *    arrived after the rename reads some operator-facing names only under
- *    `PULLFROG_*` — today `PULLFROG_OPENCODE_VERSION`, `PULLFROG_CODENAV`,
- *    `PULLFROG_E2E_LENS_BUDGET_MS` — and the weekly upstream sync would
+ *    `PULLFROG_*` — today `PULLFROG_E2E_LENS_BUDGET_MS` — and the weekly upstream sync would
  *    otherwise have to rename each new one before katak users can set it.
  *    Mirroring the other way lets `KATAK_*` be the only spelling operators
  *    need to know (see the table in README.md); rename new reads as they
