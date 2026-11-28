@@ -145,6 +145,17 @@ export interface ModelRegistry {
   harnessPins: Record<string, string>;
 }
 
+/**
+ * KATAK SELFHOST: the GitHub App bot every katak run operates as —
+ * `<KATAK_BOT_SLUG>[bot]`, the dispatcher's own App (upstream defaults to
+ * pullfrog[bot]). until the dispatcher serves `GET /api/repo/:owner/:repo/run-context`
+ * (LUPI-46) every run takes these defaults, so they must be katak's: the login
+ * is the git author for commits and the login the review prompt and the
+ * own-thread checks recognise. `KATAK_BOT_LOGIN` / `KATAK_BOT_USER_ID` override.
+ */
+export const DEFAULT_BOT_LOGIN = process.env.KATAK_BOT_LOGIN?.trim() || "katak-review[bot]";
+export const DEFAULT_BOT_USER_ID = process.env.KATAK_BOT_USER_ID?.trim() || "332792006";
+
 const defaultSettings: RepoSettings = {
   model: null,
   effort: null,
@@ -161,8 +172,8 @@ const defaultSettings: RepoSettings = {
   codexHarness: false,
   signedCommits: false,
   repoIntelligence: false,
-  botLogin: "pullfrog[bot]",
-  botUserId: "226033991",
+  botLogin: DEFAULT_BOT_LOGIN,
+  botUserId: DEFAULT_BOT_USER_ID,
   progressComments: true,
   statusChecks: true,
   approvalCheck: false,
