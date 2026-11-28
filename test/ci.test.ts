@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
@@ -152,34 +153,31 @@ const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
   },
 };
 
-function sourceFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    if (entry === "node_modules" || entry === "dist" || entry === ".git") continue;
-    const path = join(dir, entry);
-    if (statSync(path).isDirectory()) {
-      if (path === join(actionDir, "test")) continue;
-      sourceFiles(path, out);
-    } else if (!entry.endsWith(".md")) {
-      out.push(path);
+/** every tracked file outside test/ and *.md with its text, which is what a release ships */
+function trackedSources(): [file: string, text: string][] {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", ".", ":(exclude)test", ":(exclude)*.md"], {
+    cwd: actionDir,
+    encoding: "utf-8",
+  });
+  const sources: [string, string][] = [];
+  for (const file of tracked.split("\0").filter(Boolean)) {
+    let text: string;
+    try {
+      text = readFileSync(join(actionDir, file), "utf-8");
+    } catch {
+      continue;
     }
+    if (!text.includes("\0")) sources.push([file, text]);
   }
-  return out;
+  return sources;
 }
 
 describe("brand lint", () => {
   it("no pullfrog.com / discord.gg / x.com/pullfrog link outside test/ and *.md beyond the accepted ones", () => {
     const found: Record<string, Record<string, number>> = {};
-    for (const path of sourceFiles(actionDir)) {
-      const rel = relative(actionDir, path);
-      let text: string;
-      try {
-        text = readFileSync(path, "utf-8");
-      } catch {
-        continue;
-      }
-      if (text.includes("\0")) continue; // binary
+    for (const [file, text] of trackedSources()) {
       for (const match of text.matchAll(BRAND_LINK)) {
-        (found[rel] ??= {})[match[0]] = (found[rel]?.[match[0]] ?? 0) + 1;
+        (found[file] ??= {})[match[0]] = (found[file]?.[match[0]] ?? 0) + 1;
       }
     }
     const offenders: string[] = [];
@@ -190,6 +188,40 @@ describe("brand lint", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+// the action sets these under KATAK_* at run time, after the start-up shim ran, so a PULLFROG_ read of one is always unset
+const SELF_ASSIGNED = [
+  "TEMP_DIR",
+  "DATA_DIR",
+  "USAGE_SUMMARY_PATH",
+  "STATE_DIR",
+  "MCP_PORT",
+  "GATE_URL",
+  "BIN_NAME",
+];
+const LEGACY_READ = new RegExp(`\\bPULLFROG_(?:${SELF_ASSIGNED.join("|")})\\b`);
+
+describe("env names", () => {
+  it("the legacyEnv shim is the first import of every entrypoint", () => {
+    const entrypoints = ["cli.ts", "entry.ts", "entryPost.ts"];
+    const firstImport = Object.fromEntries(
+      entrypoints.map((file) => [
+        file,
+        readFileSync(join(actionDir, file), "utf-8").match(/^import .*;$/m)?.[0],
+      ])
+    );
+    expect(firstImport).toEqual(
+      Object.fromEntries(entrypoints.map((file) => [file, 'import "./utils/legacyEnv.ts";']))
+    );
+  });
+
+  it("no name the action assigns itself is read under the PULLFROG spelling", () => {
+    const readers = trackedSources()
+      .filter(([, text]) => LEGACY_READ.test(text))
+      .map(([file]) => file);
+    expect(readers).toEqual([]);
   });
 });
 
