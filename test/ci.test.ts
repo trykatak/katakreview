@@ -142,10 +142,12 @@ describe("ci workflow consistency", () => {
 // an entry when its line goes away.
 const BRAND_LINK = /[\w./%:#-]*(?:pullfrog\.com|discord\.gg|x\.com\/pullfrog)[\w./%#-]*/g;
 const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
-  // spinner asset the progress comment renders as an <img src>, plus the one
-  // releases before 0.1.149 wrote (isLiveChecklistCommentBody needs both)
+  // the spinner katakreview 1.0.0 wrote: isLiveChecklistCommentBody still looks for it, and the
+  // test quotes a list from that release
   "utils/leapingComment.ts": {
-    "https://pullfrog.com/todo-spinner.svg": 1,
+    "https://uploads.pullfrog.com/Progress%20Indicator.gif": 1,
+  },
+  "utils/todoTracking.test.ts": {
     "https://uploads.pullfrog.com/Progress%20Indicator.gif": 1,
   },
 };

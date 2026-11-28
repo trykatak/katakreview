@@ -1,3 +1,4 @@
+import packageJson from "../package.json" with { type: "json" };
 import { stripExistingFooter } from "./buildPullfrogFooter.ts";
 
 /**
@@ -17,10 +18,13 @@ export function isLeapingIntoActionCommentBody(body: string): boolean {
   return new RegExp(`(^|\\s)${LEAPING_INTO_ACTION_PREFIX}(\\.\\.\\.)?$`).test(firstLine);
 }
 
-/** the spinner on a to-do list's in-progress item. */
-export const TODO_SPINNER_URL = "https://pullfrog.com/todo-spinner.svg";
+/**
+ * the spinner on a to-do list's in-progress item: `assets/todo-spinner.svg` in this repo, served by
+ * GitHub from the tag of the release this code ships in.
+ */
+export const TODO_SPINNER_URL = `https://raw.githubusercontent.com/trykatak/katakreview/v${packageJson.version}/assets/todo-spinner.svg`;
 
-/** the spinner earlier releases still write, so a run on one of them is a live list too. */
+/** the spinner katakreview 1.0.0 wrote, so a list it left behind still counts as live. */
 const LEGACY_TODO_SPINNER_URL = "https://uploads.pullfrog.com/Progress%20Indicator.gif";
 
 /**
