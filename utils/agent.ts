@@ -303,7 +303,7 @@ export function codexGranted(input: {
 }): boolean {
   if (input.granted) return true;
   if (input.codexArm === true) {
-    log.info("» codex: granted by payload codexArm (katak bridge, LUPI-46)");
+    log.info("» codex: granted by payload codexArm");
     return true;
   }
   return false;

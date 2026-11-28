@@ -208,14 +208,12 @@ export function buildPullfrogFooter(params: BuildPullfrogFooterParams): string {
     );
   }
 
-  const allParts = [...parts];
-
   const disclosure =
     params.clamped?.reason === "trial" && !params.failed
       ? `${buildTrialDisclosure({ owner: params.owner, creditsLeftUsd: params.clamped.creditsLeftUsd })}\n\n`
       : "";
 
-  return `\n\n${KATAK_DIVIDER}\n${disclosure}<sup>${allParts.join(" ｜ ")}</sup>`;
+  return `\n\n${KATAK_DIVIDER}\n${disclosure}<sup>${parts.join(" ｜ ")}</sup>`;
 }
 
 /**

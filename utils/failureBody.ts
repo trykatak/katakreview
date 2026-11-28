@@ -1,3 +1,5 @@
+import { consoleHomeUrl } from "./consoleUrl.ts";
+
 export type FailureLink = { label: string; url: string };
 
 /**
@@ -11,8 +13,6 @@ export type FailureLink = { label: string; url: string };
  * already wrote. Free of imports except `consoleUrl.ts` (itself import-free):
  * `billingErrors.ts` reaches client bundles through `action/internal`.
  */
-
-import { consoleHomeUrl } from "./consoleUrl.ts";
 export function renderFailure(params: {
   headline: string;
   detail?: string | undefined;
