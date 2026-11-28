@@ -32,18 +32,27 @@ jobs:
         with:
           fetch-depth: 1
       - name: Fetch run credentials from katak
+        env:
+          KATAK_API: ${{ secrets.API_URL || 'https://api.katak.review' }}
         run: |
           set -euo pipefail
+          # never print a 200 body: it holds the credentials themselves
           IDT=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=katak-api" | jq -r .value)
-          CFG=$(curl -sf -H "Authorization: Bearer $IDT" "${{ secrets.API_URL || 'https://api.katak.review' }}/api/run/credentials") || { echo "::error::no subscription or default provider in katak console (Vault)"; exit 1; }
-          MODEL=$(jq -r '.model' <<<"$CFG")
+          [ -n "$IDT" ] && [ "$IDT" != "null" ] || { echo "::error::the runner issued no OIDC token for audience katak-api (job needs id-token: write)"; exit 1; }
+          CFG="$RUNNER_TEMP/katak-run-credentials.json"
+          CODE=$(curl -s -o "$CFG" -w '%{http_code}' -H "Authorization: Bearer $IDT" "$KATAK_API/api/run/credentials")
+          if [ "$CODE" != "200" ]; then
+            echo "::error::GET $KATAK_API/api/run/credentials answered $CODE: $(tr -d '\n' < "$CFG")"
+            rm -f "$CFG"; exit 1
+          fi
+          MODEL=$(jq -r '.model' < "$CFG")
           {
             echo "KATAK_MODEL<<KATAK_EOF"
             echo "$MODEL"
             echo "KATAK_EOF"
           } >> "$GITHUB_ENV"
-          for K in $(jq -r '.env | keys[]' <<<"$CFG"); do
-            V=$(jq -r --arg k "$K" '.env[$k]' <<<"$CFG")
+          for K in $(jq -r '.env | keys[]' < "$CFG"); do
+            V=$(jq -r --arg k "$K" '.env[$k]' < "$CFG")
             while IFS= read -r LINE; do [ -n "$LINE" ] && echo "::add-mask::$LINE"; done <<<"$V"
             {
               echo "$K<<KATAK_EOF"
@@ -51,6 +60,7 @@ jobs:
               echo "KATAK_EOF"
             } >> "$GITHUB_ENV"
           done
+          rm -f "$CFG"
       - name: Run agent
         uses: ./
         with:
