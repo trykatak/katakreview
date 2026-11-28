@@ -125,6 +125,7 @@ export {
   isCardGatedModel,
   isOssAllowedModel,
   isRouterTier,
+  KEYLESS_AUTH_ENV,
   ladderRungs,
   modelAliases,
   modelHasStoredAuth,
@@ -132,6 +133,7 @@ export {
   OSS_MODEL_ALLOWLIST,
   OSS_RECOMMENDED_MODEL,
   ossFundedModelNames,
+  PROVIDER_GATEWAY_HEADERS_ENV,
   PROVIDER_GATEWAY_URL_ENV,
   parseModel,
   providers,
@@ -147,6 +149,8 @@ export {
   resolvePickModel,
   resolveRoutedModel,
   routerProxyOptOut,
+  smartModels,
+  TRIAL_FUNDED_USD_LIMIT,
 } from "./models.ts";
 
 // tool permission types shared with server dispatch
@@ -204,7 +208,9 @@ interface BasePayloadEvent {
   };
   comment_ids?: number[] | "all";
   /** permission level of the user who triggered this event */
-  authorPermission?: AuthorPermission;
+  authorPermission?: AuthorPermission | undefined;
+  /** permission level of whoever opened the issue or PR, set when someone else triggered the run */
+  threadAuthorPermission?: AuthorPermission | undefined;
   /** when true, runs silently without progress comments (e.g., auto-labeling) */
   silent?: boolean;
   [key: string]: any;
@@ -416,9 +422,14 @@ export interface PayloadRouting {
   source: RouterSource;
   /** the chat scorer's own sentence or two on what a reviewer must reconstruct; Jev's tier probabilities and axes instead */
   rationale: string;
+  /** the model the run takes, which the maintainers' guidance may name off the ladder; forwarded as `?model=` */
+  model?: string | undefined;
 }
 
 export type RouterSource = "jev" | "scorer" | "heuristic" | "fixed";
+
+/** a rollout the server can assign a run to (`utils/rollouts.ts`). see wiki/rollouts.md. */
+export type Rollout = "opencode-v2" | "opencode-v1" | "codenav" | "no-learnings" | "no-codex";
 
 // writeable payload type for building payloads
 export interface WriteablePayload {
@@ -503,25 +514,32 @@ export interface WriteablePayload {
   /** when true, seed the PR summary tmpfile + persist edits at run end */
   generateSummary?: boolean | undefined;
   /**
-   * the codex canary assigned this run to the EXPERIMENTAL codex harness. rolled
-   * once server-side at reservation and stamped on the run row, so the row and the
-   * run always agree on which arm this was. ORed with the account opt-in in
-   * `resolveAgent` — it widens who reaches codex, never narrows it.
+   * the rollouts this run was assigned to, drawn once server-side at reservation and stamped on the
+   * run row. a name this build does not know is ignored, so the server may run ahead of a release.
    */
-  codexArm?: boolean | undefined;
+  rollouts?: string[] | undefined;
 }
 
 // immutable payload type for agent execution
 export type Payload = Readonly<WriteablePayload>;
 
 /**
+ * Whether the run's own target is an issue, so it has no pull request to review.
+ * False on a targetless prompt run, which may review any PR its prompt names.
+ */
+export function isIssueTarget(event: PayloadEvent): boolean {
+  return event.issue_number !== undefined && !event.is_pr;
+}
+
+/**
  * Whether `find_similar_issues` is registered for this run: an entitled account,
- * on an issue rather than a PR. Shared by the MCP registration and the prompt so
- * the duplicate-detection instructions can never describe an absent tool.
+ * on an issue or a run with no target (`pullfrog run "enrich issue #42"`), never a PR.
+ * Shared by the MCP registration and the prompt so the duplicate-detection
+ * instructions can never describe an absent tool.
  */
 export function hasSimilarIssues(params: {
   repoIntelligence: boolean;
   event: PayloadEvent;
 }): boolean {
-  return params.repoIntelligence && !!params.event.issue_number && !params.event.is_pr;
+  return params.repoIntelligence && !params.event.is_pr;
 }

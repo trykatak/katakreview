@@ -42,36 +42,36 @@ describe("deriveSubagentModels", () => {
     it.each(["openai", "opencode", "openrouter/openai", "vercel/openai"])(
       "Astra uses Sol on the same route (%s)",
       (route) => {
-        expect(deriveSubagentModels(`${route}/gpt-6-astra`)).toEqual({
-          reviewer: `${route}/gpt-6.1-sol`,
+        expect(deriveSubagentModels(`${route}/gpt-6.2-astra`)).toEqual({
+          reviewer: `${route}/gpt-6.2-sol`,
         });
       }
     );
     it("gpt → gpt-terra (direct)", () => {
-      expect(deriveSubagentModels("openai/gpt-6.1-sol")).toEqual({
-        reviewer: "openai/gpt-5.6-terra",
+      expect(deriveSubagentModels("openai/gpt-6.2-sol")).toEqual({
+        reviewer: "openai/gpt-6.1-terra",
       });
     });
     it("gpt → gpt-terra (opencode-vendored)", () => {
-      expect(deriveSubagentModels("opencode/gpt-6.1-sol")).toEqual({
+      expect(deriveSubagentModels("opencode/gpt-6.2-sol")).toEqual({
         reviewer: "opencode/gpt-5.6-terra",
       });
     });
     it("gpt → gpt-terra (openrouter)", () => {
-      expect(deriveSubagentModels("openrouter/openai/gpt-6.1-sol")).toEqual({
-        reviewer: "openrouter/openai/gpt-5.6-terra",
+      expect(deriveSubagentModels("openrouter/openai/gpt-6.2-sol")).toEqual({
+        reviewer: "openrouter/openai/gpt-6.1-terra",
       });
     });
     // gpt-pro's direct-key resolve is plain Sol (no -pro id on models.dev), so it
     // collides with `gpt` and downshifts to Terra like Sol; only the OpenRouter
     // sol-pro route is distinct, and its subagent is the flagship Sol.
     it("gpt-pro → gpt (openrouter sol-pro route)", () => {
-      expect(deriveSubagentModels("openrouter/openai/gpt-6.1-sol-pro")).toEqual({
-        reviewer: "openrouter/openai/gpt-6.1-sol",
+      expect(deriveSubagentModels("openrouter/openai/gpt-6.2-sol-pro")).toEqual({
+        reviewer: "openrouter/openai/gpt-6.2-sol",
       });
     });
     it("gpt-terra itself (the subagent target) has no further downshift", () => {
-      expect(deriveSubagentModels("openai/gpt-5.6-terra")).toEqual({ reviewer: undefined });
+      expect(deriveSubagentModels("openai/gpt-6.1-terra")).toEqual({ reviewer: undefined });
     });
     it("gpt-mini has no downshift", () => {
       expect(deriveSubagentModels("openai/gpt-6-luna")).toEqual({ reviewer: undefined });
@@ -83,17 +83,17 @@ describe("deriveSubagentModels", () => {
     // cross-file bugs the v4 e2e test surfaced); Pro is cost-effective enough
     // to keep on for lenses too. Google has no in-between tier.
     it("direct google pro inherits", () => {
-      expect(deriveSubagentModels("google/gemini-3.1-pro-preview")).toEqual({
+      expect(deriveSubagentModels("google/gemini-4-argon")).toEqual({
         reviewer: undefined,
       });
     });
     it("opencode-vendored gemini-pro inherits", () => {
-      expect(deriveSubagentModels("opencode/gemini-3.1-pro")).toEqual({
+      expect(deriveSubagentModels("opencode/gemini-4-argon")).toEqual({
         reviewer: undefined,
       });
     });
     it("openrouter gemini-pro inherits", () => {
-      expect(deriveSubagentModels("openrouter/google/gemini-3.1-pro-preview")).toEqual({
+      expect(deriveSubagentModels("openrouter/google/gemini-4-argon")).toEqual({
         reviewer: undefined,
       });
     });

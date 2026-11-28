@@ -1,5 +1,5 @@
 /**
- * End-of-run cleanup phases extracted out of `main.ts`. Three shapes:
+ * End-of-run cleanup phases extracted out of `main.ts`. Four shapes:
  *
  *   - `persistRunArtifacts`: best-effort post-review cleanup + summary +
  *     learnings persistence. Shared by both the success path and the
@@ -11,13 +11,16 @@
  *     deletes stranded progress comments, writes the GitHub Actions job
  *     summary, and emits the structured output marker.
  *
+ *   - `finalizeRunChecks`: success-only, after `handleAgentResult` — the
+ *     `pullfrog` checks and auto-merge, on the run's final outcome.
+ *
  *   - `writeRunErrorOutputs`: error-only — writes the rendered error
  *     summary to the Actions summary tab and mirrors it to the PR
  *     progress comment. The catch path calls this and then
  *     `persistRunArtifacts` separately so the rendered error lands before
  *     the persistence calls, in case the latter throw.
  *
- * All three swallow their own non-fatal errors (`log.debug` or empty
+ * All four swallow their own non-fatal errors (`log.debug` or empty
  * `catch {}`) so a cleanup failure can't flip an already-decided run
  * outcome.
  */
@@ -31,18 +34,20 @@ import type { ToolState } from "../toolState.ts";
 import { autoMergeAfterApprove } from "./autoMerge.ts";
 import { formatUsageSummary, log, writeSummary } from "./cli.ts";
 import { reportErrorToComment } from "./errorReport.ts";
-import { persistLearnings } from "./learnings.ts";
+import { persistLearnings, persistXrepoLearnings } from "./learnings.ts";
 import { persistSummary } from "./prSummary.ts";
 import { postReviewCleanup } from "./reviewCleanup.ts";
 import { type RenderedRunError, renderRunError } from "./runErrorRenderer.ts";
 import { reportStatusChecks } from "./statusChecks.ts";
 import { reportUsage } from "./usageReport.ts";
+import { reportUsageLimit } from "./usageLimit.ts";
 
 /**
  * Best-effort cleanup shared by both run-end paths:
  *   1. post-review cleanup (dispatch follow-up re-review on submitted reviews)
  *   2. persist the agent-edited PR summary tmpfile
  *   3. persist the agent-edited repo-level learnings tmpfile
+ *   4. persist the agent-edited cross-repo learnings tmpfile (--xrepo runs)
  *
  * Each step is idempotent and swallows its own errors. Safe to call from
  * both `main()`'s success path and its catch path.
@@ -53,6 +58,7 @@ export async function persistRunArtifacts(toolContext: ToolContext): Promise<voi
   });
   await persistSummary(toolContext);
   await persistLearnings(toolContext);
+  await persistXrepoLearnings(toolContext);
 }
 
 /**
@@ -99,6 +105,9 @@ export async function finalizeSuccessRun(input: {
         repo: input.repo,
         agentDiagnostic: input.toolState.agentDiagnostic,
         routerActive: !!input.toolContext.payload.proxyModel,
+        model: input.toolState.model,
+        credential: input.toolState.credential,
+        trial: input.toolState.modelClamped?.reason === "trial",
       })
     : null;
 
@@ -116,10 +125,11 @@ export async function finalizeSuccessRun(input: {
     }).catch((error) => {
       log.debug(`failure error report failed: ${error}`);
     });
+    await reportUsageLimit(input.toolContext, input.result.error ?? "");
   }
 
   // create_pull_request_review owns its own deletion (see mcp/review.ts), so
-  // progressComment is already null by the time we get here for that path.
+  // progressComment is already closed by the time we get here for that path.
   // uses finalSummaryWritten (not todoTracker.enabled or wasUpdated) so
   // cleanup survives API failures in report_progress where cancel() ran but
   // the write didn't succeed, and isn't fooled by writes to *other* artifacts.
@@ -132,7 +142,7 @@ export async function finalizeSuccessRun(input: {
   // and a no-op error report (see #868).
   if (
     input.result.success &&
-    input.toolState.progressComment &&
+    input.toolState.progressComment.status === "open" &&
     input.toolState.wasUpdated &&
     !input.toolState.finalSummaryWritten
   ) {
@@ -172,12 +182,29 @@ export async function finalizeSuccessRun(input: {
     await approveAfterFix(input.toolContext).catch((error) => {
       log.debug(`fix auto-approval failed: ${error}`);
     });
+  }
+}
+
+/**
+ * Finalize the success path's checks on the run's FINAL outcome, which `handleAgentResult` decides
+ * after `finalizeSuccessRun`: a run it fails for landing no GitHub write would otherwise leave a
+ * green `pullfrog` check, and the first terminal write wins (#1682).
+ */
+export async function finalizeRunChecks(
+  toolContext: ToolContext,
+  params: { runSucceeded: boolean }
+): Promise<void> {
+  // opt-in branch-protection check-runs. own best-effort guard internally.
+  await reportStatusChecks(toolContext, params);
+
+  if (params.runSucceeded) {
     // bounded, experimental autonomous merge of any PR Pullfrog approved
     // (contributor PRs included, not just its own). runs after approveAfterFix so
     // it can consume the verdict that call (or create_pull_request_review) just
     // recorded. enables GitHub native auto-merge (or direct-merges an already-
-    // mergeable PR); best-effort, never flips the outcome.
-    await autoMergeAfterApprove(input.toolContext).catch((error) => {
+    // mergeable PR); best-effort, never flips the outcome. runs after our own checks
+    // are finalized, or their `in_progress` alone makes the PR `unstable` (#1533).
+    await autoMergeAfterApprove(toolContext).catch((error) => {
       // 409 = the direct-merge fallback lost a TOCTOU race (a commit landed
       // mid-merge) — the expected "don't merge" outcome, stays quiet. anything
       // else is an unexpected enable/merge failure on an armed repo; surface it at
@@ -188,11 +215,6 @@ export async function finalizeSuccessRun(input: {
       else log.warning(`auto-merge failed: ${error}`);
     });
   }
-
-  // opt-in branch-protection check-runs. `runSucceeded` mirrors the run's
-  // own outcome so a harness-returned `{success: false}` posts `pullfrog`
-  // = failure, same as the catch path. own best-effort guard internally.
-  await reportStatusChecks(input.toolContext, { runSucceeded: input.result.success });
 }
 
 /**

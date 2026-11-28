@@ -2,6 +2,19 @@ import type { AuthorPermission } from "../external.ts";
 import type { GitHubAppPermissions } from "./github.ts";
 
 /**
+ * The token every shell gets for `gh`, whatever the triggerer's role. Read-only, so it
+ * can reach no further than a reader of this repo already can, and a subagent
+ * holding it can change nothing. See wiki/agent-github-access.md.
+ */
+export const shellTokenPermissions = {
+  actions: "read",
+  checks: "read",
+  contents: "read",
+  issues: "read",
+  pull_requests: "read",
+} as const satisfies GitHubAppPermissions;
+
+/**
  * The installation-token permission set that mirrors the triggering user's own
  * repository role, or `null` when the role sits below the threshold at which
  * the agent is handed a GitHub CLI credential at all.
@@ -43,8 +56,9 @@ import type { GitHubAppPermissions } from "./github.ts";
  *   wiki/autonomous-maintenance.md's "no injected instruction can cause a
  *   merge" still true. Legitimate pushes go through `push_branch`, which
  *   enforces the branch rules.
- * - `checks` is absent for the same class of reason: no human role grants it,
- *   and it would let the agent post its own passing `pullfrog-approval` status
+ * - `checks` is `read`, never `write`, for the same class of reason: every role
+ *   can read a PR's check runs, but no human role can write one, and write would
+ *   let the agent post its own passing `pullfrog-approval` status
  *   (see wiki/review-approval.md).
  * - Every qualifying role therefore receives the SAME set. The role decides
  *   whether a token is minted at all, not how wide it is — `admin`, `maintain`
@@ -60,7 +74,7 @@ export function mirrorRolePermissions(
     case "maintain":
     case "write":
     case "triage":
-      return { contents: "read", issues: "write", pull_requests: "write" };
+      return { checks: "read", contents: "read", issues: "write", pull_requests: "write" };
     case "read":
     case "none":
     case undefined:

@@ -16,9 +16,9 @@ describe("GPT Astra routing and effort", () => {
     ["vercel", "vercel/openai"],
   ])("resolves %s without offering disabled reasoning", (provider, route) => {
     const slug = `${provider}/gpt-astra`;
-    expect(resolveCliModel(slug)).toBe(`${route}/gpt-6-astra`);
+    expect(resolveCliModel(slug)).toBe(`${route}/gpt-6.2-astra`);
     expect(resolveOpenRouterModel(slug)).toBe(
-      provider === "vercel" ? undefined : "openrouter/openai/gpt-6-astra"
+      provider === "vercel" ? undefined : "openrouter/openai/gpt-6.2-astra"
     );
     for (const useOpenRouter of [false, true]) {
       expect(resolveModelRung({ slug, useOpenRouter, position: 0 })).toBe("low");
@@ -59,12 +59,17 @@ const BYOK_ONLY_MODELS = new Set<string>([
   "vercel/gpt-terra",
   "vercel/gpt-luna",
   "vercel/gemini-pro",
+  "vercel/gemini-carbon",
+  "vercel/gemini-hydrogen",
+  "vercel/gemini-neon",
   "vercel/gemini-flash",
   "vercel/deepseek-pro",
   "vercel/deepseek-flash",
   "vercel/glm",
   "vercel/kimi-k3",
   "vercel/muse-spark",
+  "vercel/muse-wonder",
+  "vercel/muse-ember",
   "vercel/mistral-large",
   // same reason as the vercel/* entries, one step further: these aliases exist
   // to spend a Kimi MEMBERSHIP, and OpenRouter cannot resell one — its
@@ -75,6 +80,8 @@ const BYOK_ONLY_MODELS = new Set<string>([
   "kimi-for-coding/kimi-k3-256k",
   "kimi-for-coding/kimi-k2",
   "kimi-for-coding/kimi-k2-highspeed",
+  // OpenRouter dropped every LongCat on 2026-11-21.
+  "opencode-go/longcat",
 ]);
 
 describe("openRouterResolve completeness", () => {

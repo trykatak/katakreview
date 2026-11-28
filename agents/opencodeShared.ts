@@ -11,19 +11,21 @@ import {
   AZURE_MAX_OUTPUT_ENV,
   AZURE_PROVIDER,
   AZURE_USE_CHAT_COMPLETIONS_ENV,
+  getModelManagedCredentials,
+  getModelProviderKey,
   getOpenCodeEnvVars,
   getProviderGatewayUrl,
   modelAliases,
-  OPENAI_COMPATIBLE_API_KEY_ENV,
-  OPENAI_COMPATIBLE_BASE_URL_ENV,
-  OPENAI_COMPATIBLE_CONTEXT_ENV,
-  OPENAI_COMPATIBLE_MAX_OUTPUT_ENV,
   OPENAI_COMPATIBLE_PROVIDER,
+  openAICompatibleEnv,
+  PROVIDER_GATEWAY_HEADERS_ENV,
 } from "../models.ts";
 import { log } from "../utils/cli.ts";
 import { installFromNpmTarball } from "../utils/install.ts";
-import { getAuthorizedModels } from "../utils/openCodeModels.ts";
+import { readCustomHeaders } from "../utils/normalizeEnv.ts";
+import { getAuthorizedModels, getByokModels } from "../utils/openCodeModels.ts";
 import { getDevDependencyVersion } from "../utils/version.ts";
+import { opencodeGeneration } from "./opencodeGeneration.ts";
 import { REVIEWER_AGENT_NAME, REVIEWER_SYSTEM_PROMPT } from "./reviewer.ts";
 import { deriveSubagentModels } from "./subagentModels.ts";
 
@@ -43,8 +45,17 @@ export type OpenCodeConfig = {
 interface OpenAICompatibleProviderEntry {
   npm: string;
   name: string;
-  options: { baseURL: string | undefined; apiKey: string | undefined };
-  models: Record<string, { name: string; limit: ModelLimit }>;
+  options: {
+    baseURL: string | undefined;
+    apiKey: string | undefined;
+    headers: Record<string, string>;
+  };
+  models: Record<string, { name: string; limit: ModelLimit; modalities: Modalities | undefined }>;
+}
+
+interface Modalities {
+  input: string[];
+  output: string[];
 }
 
 interface ModelLimit {
@@ -71,11 +82,21 @@ interface AzureProviderEntry {
  * Both env vars are therefore required by `validateOpenAICompatibleSetup`, which
  * runs before the agent and rejects non-numeric values, so they parse here.
  */
-function openAICompatibleLimit(): ModelLimit {
-  return {
-    context: Number(process.env[OPENAI_COMPATIBLE_CONTEXT_ENV]),
-    output: Number(process.env[OPENAI_COMPATIBLE_MAX_OUTPUT_ENV]),
-  };
+function openAICompatibleLimit(set: string | undefined): ModelLimit {
+  const env = openAICompatibleEnv(set);
+  return { context: Number(process.env[env.context]), output: Number(process.env[env.maxOutput]) };
+}
+
+/**
+ * What the endpoint's model takes as input, declared only when `IMAGE_INPUT` is set. Unset keeps
+ * each generation's own default for a config model: V2 assumes images and V1 assumes text only.
+ * Declaring `["text"]` is what makes V2 tell the agent it can't read a screenshot instead of
+ * sending it to a text-only endpoint, which rejects the whole turn (pullfrog/app#1706).
+ */
+function openAICompatibleModalities(set: string | undefined): Modalities | undefined {
+  const value = process.env[openAICompatibleEnv(set).imageInput]?.trim().toLowerCase();
+  if (value !== "true" && value !== "false") return undefined;
+  return { input: value === "true" ? ["text", "image"] : ["text"], output: ["text"] };
 }
 
 /**
@@ -86,21 +107,31 @@ function openAICompatibleLimit(): ModelLimit {
  * guaranteed present by `validateOpenAICompatibleSetup`.
  */
 export function openAICompatibleProvider(
-  model: string | undefined
+  model: string | undefined,
+  /** a named endpoint whose own variables to read; the run's endpoint is always the bare ones */
+  set?: string
 ): Record<string, OpenAICompatibleProviderEntry> {
   const prefix = `${OPENAI_COMPATIBLE_PROVIDER}/`;
   if (!model?.startsWith(prefix)) return {};
   const modelId = model.slice(prefix.length);
+  const env = openAICompatibleEnv(set);
   return {
     [OPENAI_COMPATIBLE_PROVIDER]: {
       npm: "@ai-sdk/openai-compatible",
       name: "OpenAI-compatible",
       options: {
         // trailing slash would double up against opencode's `/chat/completions` join
-        baseURL: process.env[OPENAI_COMPATIBLE_BASE_URL_ENV]?.replace(/\/$/, ""),
-        apiKey: process.env[OPENAI_COMPATIBLE_API_KEY_ENV],
+        baseURL: process.env[env.baseUrl]?.replace(/\/$/, ""),
+        apiKey: process.env[env.apiKey],
+        headers: readCustomHeaders(env.headers),
       },
-      models: { [modelId]: { name: modelId, limit: openAICompatibleLimit() } },
+      models: {
+        [modelId]: {
+          name: modelId,
+          limit: openAICompatibleLimit(set),
+          modalities: openAICompatibleModalities(set),
+        },
+      },
     },
   };
 }
@@ -115,6 +146,14 @@ export function openAICompatibleProvider(
  * convention already satisfies.
  */
 const OPENCODE_GATEWAY_PATH: Record<string, string> = { anthropic: "/v1" };
+
+/**
+ * Whether a run can reach Zen or Go, whose free tier 403s a tool list without native bash. with
+ * no model opencode picks one itself; a set one is limited to its provider by `enabled_providers`.
+ */
+export function reachesOpenCodeGateway(model: string | undefined): boolean {
+  return !model || model.startsWith("opencode/") || model.startsWith("opencode-go/");
+}
 
 /**
  * Customer-gateway block for OPENCODE_CONFIG_CONTENT. opencode resolves a
@@ -133,12 +172,15 @@ const OPENCODE_GATEWAY_PATH: Record<string, string> = { anthropic: "/v1" };
  */
 export function providerGatewayOverride(
   model: string | undefined
-): Record<string, { options: { baseURL: string } }> {
+): Record<string, { options: { baseURL: string; headers: Record<string, string> } }> {
   const gatewayUrl = getProviderGatewayUrl(model);
-  if (!model || !gatewayUrl) return {};
+  const key = model && getModelProviderKey(model);
+  if (!model || !gatewayUrl || !key) return {};
+  // keyed by opencode's provider id, which for Kimi Code is not the registry's
   const provider = model.slice(0, model.indexOf("/"));
   const baseURL = `${gatewayUrl}${OPENCODE_GATEWAY_PATH[provider] ?? ""}`;
-  return { [provider]: { options: { baseURL } } };
+  const headers = readCustomHeaders(PROVIDER_GATEWAY_HEADERS_ENV[key]);
+  return { [provider]: { options: { baseURL, headers } } };
 }
 
 /**
@@ -282,18 +324,16 @@ export function buildReviewerAgentConfig(
 // ── install ────────────────────────────────────────────────────────────────────
 
 /**
- * Install the opencode-ai npm tarball and return the path to the executable.
- *
- * The bin path differs by version: v1.4.x and earlier shipped `bin/opencode`;
- * v1.14+ renames the platform-specific binary to `bin/opencode.exe` for every
- * OS via the postinstall script. Callers pass the binPath that matches their
- * pinned version so a v1↔v2 swap can't silently install the wrong file.
+ * Install the run's OpenCode generation from its npm tarball and return the path
+ * to the executable: `opencode-ai` for V1, `@opencode/cli` for V2. Both ship the
+ * platform binary as `bin/opencode.exe` for every OS via their postinstall.
  */
-export async function installOpencodeCli(params: { binPath: string }): Promise<string> {
+export async function installOpencodeCli(): Promise<string> {
+  const packageName = opencodeGeneration() === 2 ? "@opencode/cli" : "opencode-ai";
   return await installFromNpmTarball({
-    packageName: "opencode-ai",
-    version: getDevDependencyVersion("opencode-ai"),
-    executablePath: params.binPath,
+    packageName,
+    version: getDevDependencyVersion(packageName),
+    executablePath: "bin/opencode.exe",
     installDependencies: true,
   });
 }
@@ -334,7 +374,13 @@ export function autoSelectModel(): string | undefined {
     // it here pinned `anthropic/claude-opus-5` on subscription-only accounts
     // and handed it to a harness that dies on `Model not found`.
     const envVars = getOpenCodeEnvVars(a.resolve);
-    return envVars.length === 0 || envVars.some((name) => process.env[name]);
+    if (envVars.length === 0 || envVars.some((name) => process.env[name])) return true;
+    // a subscription's models reach this diff only through opencode's own plugin, which filters
+    // the provider down to what a subscription can serve, so a listed one is servable (#1640).
+    return (
+      getByokModels().has(a.resolve) &&
+      getModelManagedCredentials(a.resolve).some((name) => process.env[name])
+    );
   });
   const pick = (list: typeof servable) => list.find((a) => a.preferred) ?? list[0];
   // a catalog hit is the better evidence, but `opencode models` can exit 0 having printed

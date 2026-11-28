@@ -4,12 +4,12 @@ import { buildPullfrogFooter } from "./buildPullfrogFooter.ts";
 import { log } from "./cli.ts";
 import { createOctokit, parseRepoContext } from "./github.ts";
 import { updateProgressComment } from "./progressComment.ts";
+import { redactSecrets } from "./secretCommands.ts";
 import { getGitHubInstallationToken, getMcpTokenRefresh } from "./token.ts";
 
 interface ReportErrorParams {
   toolState: ToolState;
   error: string;
-  title?: string;
   /**
    * When the run has no pre-existing progress comment to update (silent
    * IncrementalReview / pull_request_synchronize, mode-less polls), create
@@ -22,8 +22,6 @@ interface ReportErrorParams {
 }
 
 export async function reportErrorToComment(ctx: ReportErrorParams): Promise<void> {
-  const formattedError = ctx.title ? `${ctx.title}\n\n${ctx.error}` : ctx.error;
-
   const repoContext = parseRepoContext();
   const octokit = createOctokit(getGitHubInstallationToken(), getMcpTokenRefresh());
   const runId = process.env.GITHUB_RUN_ID
@@ -47,15 +45,18 @@ export async function reportErrorToComment(ctx: ReportErrorParams): Promise<void
     unselectedProxyDefault: ctx.toolState.unselectedProxyDefault,
     oss: ctx.toolState.oss,
     owner: repoContext.owner,
+    failed: true,
   });
 
-  const body = `${formattedError}${footer}`;
+  // GitHub masks a registered secret in logs, but a comment posted through the API
+  // is never masked — and the error bodies quote provider and tool output.
+  const body = `${redactSecrets(ctx.error)}${footer}`;
 
-  const comment = ctx.toolState.progressComment;
-  if (comment) {
+  const progress = ctx.toolState.progressComment;
+  if (progress.status === "open") {
     await updateProgressComment(
       { octokit, owner: repoContext.owner, repo: repoContext.name },
-      comment,
+      progress.comment,
       body
     );
     ctx.toolState.wasUpdated = true;
@@ -66,7 +67,8 @@ export async function reportErrorToComment(ctx: ReportErrorParams): Promise<void
   // intentionally have no progress comment. for terminal errors that need
   // user action — billing exhaustion, transient billing-service outage —
   // surface a fresh issue comment instead of leaving the GH job summary as
-  // the only signal. see #775.
+  // the only signal. see #775. a `closed` comment lands here too: the review
+  // that replaced it says nothing about this failure.
   if (!ctx.createIfMissing) return;
   const issueNumber = primaryRepoState(ctx.toolState).issueNumber;
   if (!issueNumber) return;
@@ -78,7 +80,10 @@ export async function reportErrorToComment(ctx: ReportErrorParams): Promise<void
       issue_number: issueNumber,
       body,
     });
-    ctx.toolState.progressComment = { id: created.data.id, type: "issue" };
+    ctx.toolState.progressComment = {
+      status: "open",
+      comment: { id: created.data.id, type: "issue" },
+    };
     ctx.toolState.wasUpdated = true;
   } catch (error) {
     log.warning(

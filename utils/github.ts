@@ -145,9 +145,12 @@ class TokenExchangeError extends Error {
  * timeout so `acquireNewToken`'s retry predicate treats 5xx/429/timeouts
  * as transient.
  */
-export async function fetchIdTokenFromStash(creds: OidcCredentials): Promise<string> {
+export async function fetchIdTokenFromStash(
+  creds: OidcCredentials,
+  audience = OIDC_AUDIENCE
+): Promise<string> {
   const url = new URL(creds.requestUrl);
-  url.searchParams.set("audience", OIDC_AUDIENCE);
+  url.searchParams.set("audience", audience);
   const timeoutMs = 30000;
   let response: Response;
   try {
@@ -498,7 +501,7 @@ export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<strin
       run: () => acquireTokenViaOIDC(opts),
       name: "token exchange",
       retry: (error, attempt) =>
-        isTransientTokenError(error) ? yes.delay([1000, 2000], attempt) : -1,
+        isTransientTokenError(error) ? yes.backoff([1000, 2000], attempt) : -1,
     })();
   }
   // running inside GitHub Actions but the OIDC env vars are absent — the
@@ -519,7 +522,7 @@ export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<strin
         "        id-token: write   # mint Pullfrog installation tokens via OIDC\n" +
         "        contents: read    # for actions/checkout\n" +
         "\n" +
-        "see https://docs.pullfrog.com/headless-action#required-permissions for the full template."
+        "see https://pullfrog.com/docs/custom-workflows#required-permissions for the full template."
     );
   }
   // local development via GitHub App
@@ -587,6 +590,11 @@ function getGitHubUsageSummary(): UsageSummary {
       graphql: usageByResource.graphql,
     },
   };
+}
+
+/** when this run's GraphQL budget resets, as GitHub last reported it, or null before any reply. */
+export function getGraphqlRateLimitResetMs(): number | null {
+  return usageByResource.graphql.rateLimitResetMs;
 }
 
 export async function writeGitHubUsageSummaryToFile(path: string): Promise<void> {

@@ -32,12 +32,18 @@ import {
   VERTEX_MODEL_ID_ENV,
 } from "../models.ts";
 
-import { AGENT_ACTIVITY_TIMEOUT_MS, getIdleMs, markActivity } from "../utils/activity.ts";
+import {
+  AGENT_ACTIVITY_TIMEOUT_MS,
+  getIdleMs,
+  markActivity,
+  watchdogBudgetMs,
+} from "../utils/activity.ts";
 import { preflightClaudeSubscription } from "../utils/claudeSubscription.ts";
 import { formatJsonValue, log } from "../utils/cli.ts";
 import { installFromNpmTarball } from "../utils/install.ts";
 import { findProviderErrorMatch } from "../utils/providerErrors.ts";
 import { resolveRunEffort } from "../utils/runEffort.ts";
+import { trustedBinary } from "../utils/sandbox.ts";
 import { addSkill, installBundledSkills } from "../utils/skills.ts";
 import {
   DEFAULT_MAX_RETAINED_BYTES,
@@ -59,6 +65,7 @@ import {
 } from "./claudePretoolGate.ts";
 import { startGateServer } from "./gateServer.ts";
 import {
+  AGENT_BIN_DIR_RELPATH,
   CLAUDE_HOOK_ASSET_RELPATHS,
   GIT_NATIVE_READ_DENY_CLAUDE,
   GIT_NATIVE_WRITE_DENY_CLAUDE,
@@ -71,6 +78,8 @@ import {
   type AgentRunContext,
   type AgentUsage,
   agent,
+  DEADLINE_RESERVE_MS,
+  LENS_BUDGET_MS,
   logTokenTable,
   MAX_STDERR_LINES,
 } from "./shared.ts";
@@ -118,7 +127,9 @@ async function installClaudeCli(): Promise<string> {
 const CLAUDE_EXEC_TOOLS = ["Bash", "PowerShell", "Monitor", "REPL", "Workflow"] as const;
 /** not exec, but each reaches off the runner under a claude.ai login: `DesignSync`, `Artifact` and
  * `ShareOnboardingGuide` upload local files, outside the `Read` denies; `SendMessage`/`ListAgents`,
- * `PushNotification` and `RemoteTrigger` reach the account's other sessions, devices and routines. */
+ * `PushNotification` and `RemoteTrigger` reach the account's other sessions, devices and routines.
+ * the session schedulers can only keep a one-shot `claude -p` alive past its final result, into the
+ * activity watchdog (#1583). */
 const CLAUDE_DENIED_TOOLS = [
   ...CLAUDE_EXEC_TOOLS,
   "DesignSync",
@@ -128,6 +139,10 @@ const CLAUDE_DENIED_TOOLS = [
   "ListAgents",
   "PushNotification",
   "RemoteTrigger",
+  "ScheduleWakeup",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
 ];
 const CLAUDE_DENY_RULES = [
   ...CLAUDE_DENIED_TOOLS,
@@ -145,7 +160,9 @@ function writeMcpConfig(ctx: AgentRunContext): string {
     configPath,
     JSON.stringify({
       mcpServers: {
-        [pullfrogMcpName]: { type: "http", url: ctx.mcpServerUrl },
+        // 660s per call, as opencode and codex get. without it an http server's tool is aborted after
+        // 300s with no progress notification, which ours never send (#1685)
+        [pullfrogMcpName]: { type: "http", url: ctx.mcpServerUrl, timeout: 660_000 },
       },
     })
   );
@@ -229,7 +246,7 @@ const CLAUDE_EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL";
 
 /**
  * levels the pinned binary's `--effort` will accept, verbatim from
- * `claude --help` on 2.1.293 and confirmed by probing each one on Opus 5.5.
+ * `claude --help` on 2.1.321 and confirmed by probing each one on Opus 5.5.
  * 2.1.150 exited 1 on anything else, before any API call; 2.1.280+ instead warns
  * and silently runs the default effort — so this is still the last gate that
  * stops a rung the CLI would not honor. rungs come from models.dev, a different
@@ -237,7 +254,7 @@ const CLAUDE_EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL";
  *
  * `ultra` deliberately absent: the binary carries it internally (the request
  * builder folds it to `max`) but `--effort ultra` is rejected as unknown.
- * `ultracode` (CLI >= 2.1.203) parses on 2.1.293 but no model publishes it as a
+ * `ultracode` (CLI >= 2.1.203) parses on 2.1.321 but no model publishes it as a
  * rung. reading the binary's strings will suggest otherwise; probe the flag.
  *
  * REVALIDATE ON EVERY claude-code BUMP.
@@ -396,6 +413,7 @@ type RunParams = {
   todoTracker?: TodoTracker | undefined;
   onActivityTimeout?: (() => void) | undefined;
   onToolUse?: ((event: { toolName: string; input: unknown }) => void) | undefined;
+  onSystemEvent?: ((event: ClaudeSystemEvent) => void) | undefined;
 };
 
 type ClaudeRunResult = AgentResult & { sessionId?: string | undefined };
@@ -472,6 +490,9 @@ export async function runClaude(params: RunParams): Promise<ClaudeRunResult> {
   // because those runs genuinely consumed tokens and operators need
   // billing visibility for them.
   let syntheticStopFailure = false;
+  // a success result with nothing after it: the session is done, so an idle CLI is not a hang (#1583).
+  // one process can emit several results, and a later turn that stalls mid-stream still fails.
+  let settled = false;
   let accumulatedTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   // Claude CLI reports a single end-of-run `total_cost_usd` on the result
   // event. per-message events don't carry cost, so there's nothing to sum —
@@ -502,8 +523,10 @@ export async function runClaude(params: RunParams): Promise<ClaudeRunResult> {
       // SDK ever adds one) wouldn't go silently misattributed.
       const label = eventLabel(event);
       log.debug(withLabel(label, `» ${params.label} system event`));
+      params.onSystemEvent?.(event);
     },
     assistant: (event: ClaudeAssistantEvent) => {
+      settled = false;
       const content = event.message?.content;
       if (!content) return;
 
@@ -590,6 +613,7 @@ export async function runClaude(params: RunParams): Promise<ClaudeRunResult> {
       }
     },
     user: (event: ClaudeUserEvent) => {
+      settled = false;
       const content = event.message?.content;
       if (!content) return;
 
@@ -650,6 +674,7 @@ export async function runClaude(params: RunParams): Promise<ClaudeRunResult> {
       }
 
       if (subtype === "success") {
+        settled = true;
         // extract detailed usage from result event (most accurate source).
         // note: `input` here is non-cached input tokens only, matching the
         // semantics of OpenCode's step_finish.tokens.input — the logTokenTable
@@ -919,6 +944,10 @@ export async function runClaude(params: RunParams): Promise<ClaudeRunResult> {
     const errorMessage = error instanceof Error ? error.message : String(error);
     const isActivityTimeout =
       error instanceof SpawnTimeoutError && error.code === SPAWN_ACTIVITY_TIMEOUT_CODE;
+    if (isActivityTimeout && settled && !resultErrorSubtype) {
+      log.info(`» ${params.label} idle after a successful result — treating as complete`);
+      return { success: true, output: finalOutput, usage: buildUsage(), sessionId };
+    }
 
     const stderrContext = recentStderr.slice(-10).join("\n");
     const diagnosis = lastProviderError
@@ -968,8 +997,9 @@ const MANAGED_SETTINGS_PATH = `${MANAGED_SETTINGS_DIR}/managed-settings.json`;
 
 /**
  * env var carrying the gate-server URL to the Claude subprocess. the Stop
- * hook curls it on every stop; an absent value disables the hook (e.g.
- * non-CI local dev paths that don't install managed settings either).
+ * hook curls its `/gates` on every stop and the PreToolUse gate its `/pretool`;
+ * an absent value disables both (e.g. non-CI local dev paths that don't
+ * install managed settings either).
  */
 const STOP_HOOK_GATE_URL_ENV = "KATAK_GATE_URL";
 
@@ -996,7 +1026,7 @@ function buildStopHookScript(): string {
     `url="\${${STOP_HOOK_GATE_URL_ENV}:-}"`,
     'if [ -z "$url" ]; then exit 0; fi',
     "cat >/dev/null",
-    'response=$(curl -fsS --max-time 30 "$url" 2>/dev/null || printf \'{"block":false}\')',
+    'response=$(curl -fsS --max-time 30 "$url/gates" 2>/dev/null || printf \'{"block":false}\')',
     'block=$(printf "%s" "$response" | jq -r ".block // false")',
     'if [ "$block" != "true" ]; then exit 0; fi',
     'reason=$(printf "%s" "$response" | jq -r ".reason // \\"\\"")',
@@ -1043,6 +1073,9 @@ function buildClaudeSettings(params: ManagedSettingsParams): Record<string, unkn
     const abs = join(params.ctx.tmpdir, rel);
     return [`Edit(${abs})`, `Edit(/${abs})`];
   });
+  // first on the agent's PATH, so its own write tool must not plant there either
+  const agentBin = join(params.ctx.tmpdir, AGENT_BIN_DIR_RELPATH);
+  hookDeny.push(`Edit(${agentBin}/**)`, `Edit(/${agentBin}/**)`);
   // single builder for both the PreToolUse gate hook and the native tool deny —
   // both fields are consumed here (and identically in the flag-settings path via
   // writePretoolGateAssets), keeping CLAUDE_DENY_RULES the single source.
@@ -1131,8 +1164,8 @@ function installManagedSettings(params: ManagedSettingsParams): boolean {
     // not writable as this user — fall through to sudo.
   }
   try {
-    execFileSync("sudo", ["mkdir", "-p", MANAGED_SETTINGS_DIR]);
-    execFileSync("sudo", ["tee", MANAGED_SETTINGS_PATH], {
+    execFileSync(trustedBinary("sudo"), ["mkdir", "-p", MANAGED_SETTINGS_DIR]);
+    execFileSync(trustedBinary("sudo"), ["tee", MANAGED_SETTINGS_PATH], {
       input: content,
       stdio: ["pipe", "ignore", "pipe"],
     });
@@ -1312,6 +1345,17 @@ export const claude = agent({
     // progress comment's task list (TaskCreate/TaskUpdate would need a second parser).
     env.CLAUDE_CODE_ENABLE_TODO_TOOLS = "1";
     env.CLAUDE_CODE_ENABLE_TASKS = "0";
+    // unset, first-party routes defer every MCP tool behind ToolSearch, a turn spent before the
+    // first Pullfrog call. `false` loads them up front, as gateway routes already do.
+    env.ENABLE_TOOL_SEARCH ||= "false";
+    // `-p` stops background subagents 10 minutes after the orchestrator's last turn and exits with no
+    // turn to use their results (#1757). the gate server's lens budget ends them first.
+    env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS ||= String(
+      watchdogBudgetMs(LENS_BUDGET_MS, "PULLFROG_E2E_LENS_BUDGET_MS") + DEADLINE_RESERVE_MS
+    );
+    // claude-code refuses bypass mode as root unless told it is sandboxed; our policy layer holds at
+    // any uid. undocumented, so revalidate on each claude-code bump (wiki/security.md).
+    if (process.getuid?.() === 0) env.IS_SANDBOX = "1";
     if (isBedrockRoute) {
       env.CLAUDE_CODE_USE_BEDROCK = "1";
     }
@@ -1421,7 +1465,8 @@ export const claude = agent({
 
     // gate server lives only as long as the claude subprocess does. the
     // Stop hook curls `gateServer.url` and turns the response into its
-    // `{decision: "block", reason}` payload (or exits 0 to allow stop).
+    // `{decision: "block", reason}` payload (or exits 0 to allow stop);
+    // `trackTask` tells it which subagents still run.
     await using gateServer = await startGateServer(ctx);
 
     const result = await runClaude({
@@ -1432,6 +1477,7 @@ export const claude = agent({
       todoTracker: ctx.todoTracker,
       onActivityTimeout: ctx.onActivityTimeout,
       onToolUse: ctx.onToolUse,
+      onSystemEvent: gateServer.trackTask,
       args: [...baseArgs, "-p", ctx.instructions.full],
     });
 

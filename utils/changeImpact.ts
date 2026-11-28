@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RestEndpointMethodTypes } from "@octokit/rest";
 import type { ToolContext } from "../mcp/server.ts";
 import { log } from "./cli.ts";
+import { trustedGit } from "./gitAuth.ts";
 import { resolveEnv } from "./secrets.ts";
 
 type PullFile = RestEndpointMethodTypes["pulls"]["listFiles"]["response"]["data"][number];
@@ -346,8 +347,10 @@ async function lookupReferences(params: LookupReferencesParams) {
   // pattern to EOF, so one absent atom made the grep quadratic (20+ min on a 644 MB tree, #1468).
   // atoms are word characters only, so they need no escaping.
   const pattern = params.candidates.map((candidate) => candidate.atom).join("|");
+  // outside the sandbox because the lookup budget has to be able to kill it, and a signal cannot
+  // reach through sudo and `unshare --fork`. `git grep` on a tree runs no hook, filter or fsmonitor.
   const child = spawn(
-    "git",
+    trustedGit(),
     [
       "grep",
       "--no-color",
@@ -381,6 +384,10 @@ async function lookupReferences(params: LookupReferencesParams) {
       treeish: params.treeish,
     });
   });
+  let stderrHead = "";
+  child.stderr.once("data", (chunk: Buffer) => {
+    stderrHead = chunk.toString("utf8").trim().split("\n").slice(0, 2).join(" ");
+  });
   child.stderr.resume();
   const status = await new Promise<number | null>((resolve) => {
     child.once("error", (error) => {
@@ -392,7 +399,7 @@ async function lookupReferences(params: LookupReferencesParams) {
   });
 
   if (spawnError || (status !== 0 && status !== 1)) {
-    const error = spawnError ?? `git grep exit ${status ?? "unknown"}`;
+    const error = spawnError ?? `git grep exit ${status ?? "unknown"}: ${stderrHead}`;
     log.warning(`» change impact lookup failed: ${error}`);
     return { buckets: emptyBuckets(params.candidates), error };
   }
@@ -512,6 +519,7 @@ export async function createChangeImpactArtifact(
   });
   const path = join(ctx.tmpdir, `pr-${params.pullNumber}-${params.headSha.slice(0, 7)}-impact.md`);
   writeFileSync(path, artifact.content);
+  ctx.toolState.handedOver.add(path);
   return {
     path,
     candidateCount: candidates.selected.length,

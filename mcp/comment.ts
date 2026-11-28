@@ -1,15 +1,23 @@
 import { type } from "arktype";
+import { formatMcpToolRef, isIssueTarget } from "../external.ts";
 import { primaryRepoState } from "../toolState.ts";
 import { getApiUrl } from "../utils/apiUrl.ts";
-import { buildPullfrogFooter, stripExistingFooter } from "../utils/buildPullfrogFooter.ts";
+import {
+  buildPullfrogFooter,
+  stripExistingFooter,
+  VERDICT_REFUSED_MARKER,
+} from "../utils/buildPullfrogFooter.ts";
 import { log } from "../utils/cli.ts";
 import { fixDoubleEscapedString } from "../utils/fixDoubleEscapedString.ts";
+import { isPullfrog } from "../utils/isPullfrog.ts";
+import { countOutstandingPullfrogThreads } from "../utils/outstandingThreads.ts";
 import { patchWorkflowRunFields } from "../utils/patchWorkflowRunFields.ts";
 import {
   createLeapingProgressComment,
   deleteProgressCommentApi,
   updateProgressComment,
 } from "../utils/progressComment.ts";
+import { assertNotReaderRun, assertOwnTarget, isReaderRun } from "./currentObject.ts";
 import type { ToolContext } from "./server.ts";
 import { execute, tool } from "./shared.ts";
 
@@ -50,18 +58,20 @@ function buildImplementPlanLink(ctx: ToolContext, issueNumber: number, commentId
   return `[Implement plan ➔](${apiUrl}/trigger/${ctx.repo.owner}/${ctx.repo.name}/${issueNumber}?action=implement&comment_id=${commentId})`;
 }
 
-function buildEnrichmentLinks(ctx: ToolContext): string[] {
+/** the issue a run answers on: its trigger's, else the first issue a run with no target read */
+function runIssueNumber(ctx: ToolContext): number | undefined {
+  return ctx.payload.event.issue_number ?? primaryRepoState(ctx.toolState).issueNumber;
+}
+
+function buildEnrichmentLinks(ctx: ToolContext, issueNumber: number | undefined): string[] {
   const event = ctx.payload.event;
-  if (
-    event.trigger !== "issues_opened" ||
-    event.is_pr ||
-    ctx.payload.prompt ||
-    ctx.toolState.selectedMode === "Build"
-  ) {
-    return [];
-  }
+  const mode = ctx.toolState.selectedMode;
+  const enriching =
+    mode === "Enrich" ||
+    (event.trigger === "issues_opened" && !ctx.payload.prompt && mode !== "Build");
+  if (issueNumber === undefined || event.is_pr || !enriching) return [];
   return [
-    `[Implement a fix ➔](${getApiUrl()}/trigger/${ctx.repo.owner}/${ctx.repo.name}/${event.issue_number}?action=build)`,
+    `[Implement a fix ➔](${getApiUrl()}/trigger/${ctx.repo.owner}/${ctx.repo.name}/${issueNumber}?action=build)`,
   ];
 }
 
@@ -97,6 +107,7 @@ export function CreateCommentTool(ctx: ToolContext) {
       "For the current run's answer, progress, or plan use report_progress instead. Use this on the current target only when the task explicitly requests a standalone comment. Skip report_progress only when that current-target comment is the task's sole requested deliverable.",
     parameters: Comment,
     execute: execute(async ({ issueNumber, body, type: commentType }) => {
+      assertOwnTarget(ctx, issueNumber);
       const bodyWithFooter = addFooter(ctx, body);
 
       const result = await ctx.octokit.rest.issues.createComment({
@@ -111,12 +122,12 @@ export function CreateCommentTool(ctx: ToolContext) {
 
       // a standalone comment on the run's OWN target is the deliverable, so
       // report_progress must not add a second one (see its guard).
-      if (issueNumber === ctx.payload.event.issue_number) {
+      const ownTarget = issueNumber === runIssueNumber(ctx);
+      if (ownTarget) {
         ctx.toolState.standaloneCommentId = result.data.id;
       }
 
-      const enrichmentLinks =
-        issueNumber === ctx.payload.event.issue_number ? buildEnrichmentLinks(ctx) : [];
+      const enrichmentLinks = ownTarget ? buildEnrichmentLinks(ctx, issueNumber) : [];
       if (commentType === "Plan" || enrichmentLinks.length > 0) {
         if (commentType === "Plan" && result.data.node_id) {
           await patchWorkflowRunFields(ctx, { planCommentNodeId: result.data.node_id });
@@ -167,6 +178,17 @@ export function EditCommentTool(ctx: ToolContext) {
     description: "Edit a GitHub issue comment by its ID",
     parameters: EditComment,
     execute: execute(async ({ commentId, body }) => {
+      if (isReaderRun(ctx)) {
+        const existing = await ctx.octokit.rest.issues.getComment({
+          owner: ctx.repo.owner,
+          repo: ctx.repo.name,
+          comment_id: commentId,
+        });
+        assertOwnTarget(ctx, Number(existing.data.issue_url.split("/").pop()));
+        if (!isPullfrog(existing.data.user?.login)) {
+          assertNotReaderRun(ctx, "edit a comment someone else wrote");
+        }
+      }
       const bodyWithFooter = addFooter(ctx, body);
 
       const result = await ctx.octokit.rest.issues.updateComment({
@@ -202,9 +224,9 @@ export const ReportProgress = type({
  * Report progress to a GitHub comment.
  *
  * progressComment has three states:
- *   - undefined: no comment yet — will create one if an issue/PR target exists
- *   - object:    active comment — will update it in place via the right REST endpoint for its type
- *   - null:      deliberately deleted (e.g. after submitting a PR review) — skips silently
+ *   - unseeded: no comment yet — will create one if an issue/PR target exists
+ *   - open:     active comment — will update it in place via the right REST endpoint for its type
+ *   - closed:   deliberately deleted (e.g. after submitting a PR review) — skips silently
  *
  * The body is tracked in lastProgressBody for the job summary regardless of comment state,
  * EXCEPT for `liveProgress` (todo-tracker) writes — see the param note below.
@@ -246,9 +268,9 @@ export async function reportProgress(
     return { body, action: "skipped" };
   }
 
-  const issueNumber = ctx.payload.event.issue_number ?? primaryRepoState(ctx.toolState).issueNumber;
+  const issueNumber = runIssueNumber(ctx);
   const isPlanMode = ctx.toolState.selectedMode === "Plan";
-  const enrichmentLinks = params.liveProgress ? [] : buildEnrichmentLinks(ctx);
+  const enrichmentLinks = params.liveProgress ? [] : buildEnrichmentLinks(ctx, issueNumber);
   const apiCtx = { octokit: ctx.octokit, owner: ctx.repo.owner, repo: ctx.repo.name };
 
   // when editing existing plan: update the plan comment from tool state (set by select_mode)
@@ -283,74 +305,74 @@ export async function reportProgress(
     };
   }
 
-  const existingComment = ctx.toolState.progressComment;
+  const progress = ctx.toolState.progressComment;
 
-  // if we already have a progress comment, update it
-  if (existingComment) {
-    const customParts =
-      isPlanMode && issueNumber !== undefined
-        ? [buildImplementPlanLink(ctx, issueNumber, existingComment.id)]
-        : enrichmentLinks;
+  switch (progress.status) {
+    // if we already have a progress comment, update it
+    case "open": {
+      const customParts =
+        isPlanMode && issueNumber !== undefined
+          ? [buildImplementPlanLink(ctx, issueNumber, progress.comment.id)]
+          : enrichmentLinks;
 
-    const bodyWithoutFooter = stripExistingFooter(fixDoubleEscapedString(body));
-    const footer = buildCommentFooter(ctx, customParts);
-    const bodyWithFooter = `${bodyWithoutFooter}${footer}`;
+      const bodyWithoutFooter = stripExistingFooter(fixDoubleEscapedString(body));
+      const footer = buildCommentFooter(ctx, customParts);
+      const bodyWithFooter = `${bodyWithoutFooter}${footer}`;
 
-    // a review-reply progress comment (seeded by the AddressReviews dispatch
-    // path) can become stale before final delivery — the thread is deleted or
-    // otherwise unreachable, so updateReviewComment 404s. rather than fail an
-    // already-completed run, fall back to a fresh top-level comment on the PR
-    // and retarget future writes there. (#919)
-    let result: Awaited<ReturnType<typeof updateProgressComment>>;
-    try {
-      result = await updateProgressComment(apiCtx, existingComment, bodyWithFooter);
-    } catch (error) {
-      // only a deliberate write to a stale review-reply comment falls back. a
-      // liveProgress (todo-tracker) 404 rethrows — it must never create a
-      // user-facing comment, and the next deliberate report_progress recovers.
-      if (
-        params.liveProgress ||
-        existingComment.type !== "review" ||
-        !isNotFoundError(error) ||
-        issueNumber === undefined
-      ) {
-        throw error;
+      // a review-reply progress comment (seeded by the AddressReviews dispatch
+      // path) can become stale before final delivery — the thread is deleted or
+      // otherwise unreachable, so updateReviewComment 404s. rather than fail an
+      // already-completed run, fall back to a fresh top-level comment on the PR
+      // and retarget future writes there. (#919) an issue-type comment 404s the
+      // same way when the server deletes it on an edited mention (#1552).
+      let result: Awaited<ReturnType<typeof updateProgressComment>>;
+      try {
+        result = await updateProgressComment(apiCtx, progress.comment, bodyWithFooter);
+      } catch (error) {
+        // only a deliberate write to a stale comment falls back. a
+        // liveProgress (todo-tracker) 404 rethrows — it must never create a
+        // user-facing comment, and the next deliberate report_progress recovers.
+        if (params.liveProgress || !isNotFoundError(error) || issueNumber === undefined) {
+          throw error;
+        }
+        log.warning(
+          `progress ${progress.comment.type} comment ${progress.comment.id} is gone (404); posting a top-level comment on #${issueNumber} instead`
+        );
+        const created = await createLeapingProgressComment(
+          apiCtx,
+          { kind: "issue", issueNumber },
+          bodyWithFooter
+        );
+        ctx.toolState.progressComment = { status: "open", comment: created.comment };
+        if (!params.liveProgress) ctx.toolState.wasUpdated = true;
+        return {
+          commentId: created.comment.id,
+          url: created.html_url,
+          body: created.body || "",
+          action: "created",
+        };
       }
-      log.warning(
-        `progress review comment ${existingComment.id} is gone (404); posting a top-level comment on #${issueNumber} instead`
-      );
-      const created = await createLeapingProgressComment(
-        apiCtx,
-        { kind: "issue", issueNumber },
-        bodyWithFooter
-      );
-      ctx.toolState.progressComment = created.comment;
+
       if (!params.liveProgress) ctx.toolState.wasUpdated = true;
+
+      if (isPlanMode && result.node_id) {
+        await patchWorkflowRunFields(ctx, { planCommentNodeId: result.node_id });
+      }
+
       return {
-        commentId: created.comment.id,
-        url: created.html_url,
-        body: created.body || "",
-        action: "created",
+        commentId: result.id,
+        url: result.html_url,
+        body: result.body || "",
+        action: "updated",
       };
     }
-
-    if (!params.liveProgress) ctx.toolState.wasUpdated = true;
-
-    if (isPlanMode && result.node_id) {
-      await patchWorkflowRunFields(ctx, { planCommentNodeId: result.node_id });
-    }
-
-    return {
-      commentId: result.id,
-      url: result.html_url,
-      body: result.body || "",
-      action: "updated",
-    };
-  }
-
-  // null = progress comment was deleted by stranded-comment cleanup in main.ts
-  if (existingComment === null) {
-    return { body, action: "skipped" };
+    // closed = shut on purpose (review posted, stranded-comment cleanup)
+    case "closed":
+      return { body, action: "skipped" };
+    case "unseeded":
+      break;
+    default:
+      progress satisfies never;
   }
 
   // no existing comment - need an issue/PR to create one on
@@ -371,7 +393,7 @@ export async function reportProgress(
     initialBody
   );
 
-  ctx.toolState.progressComment = created.comment;
+  ctx.toolState.progressComment = { status: "open", comment: created.comment };
   if (!params.liveProgress) ctx.toolState.wasUpdated = true;
 
   // if Plan mode, update the comment to add the "Implement plan" link
@@ -405,6 +427,35 @@ export async function reportProgress(
   };
 }
 
+/**
+ * whether skipping the review would strand the PR unapproved: Pullfrog holds no approval (a push
+ * dismissed it under "dismiss stale approvals", or none followed a non-approving review) and no
+ * Pullfrog finding is open. a no-review exit only carries the prior verdict forward, so here it
+ * leaves the PR blocked until someone asks for an approval by hand.
+ */
+async function isAwaitingApproval(ctx: ToolContext): Promise<boolean> {
+  const pullNumber = ctx.payload.event.issue_number;
+  if (!ctx.prApproveEnabled || typeof pullNumber !== "number") return false;
+  const target = { owner: ctx.repo.owner, repo: ctx.repo.name, pull_number: pullNumber };
+  const pr = await ctx.octokit.rest.pulls.get(target);
+  // GitHub blocks approving your own PR, so a Pullfrog-authored one can never hold an approval.
+  if (pr.data.state !== "open" || isPullfrog(pr.data.user?.login)) return false;
+  const reviews = await ctx.octokit.paginate(ctx.octokit.rest.pulls.listReviews, {
+    ...target,
+    per_page: 100,
+  });
+  // a reviewer's standing verdict is their latest review that is not a comment, unless GitHub
+  // refused a later one: asking again only burns a refused call on every push (#1644).
+  const standing = reviews.findLast(
+    (review) =>
+      isPullfrog(review.user?.login) &&
+      review.state !== "PENDING" &&
+      (review.state !== "COMMENTED" || review.body?.includes(VERDICT_REFUSED_MARKER))
+  );
+  if (standing?.state === "APPROVED" || standing?.state === "COMMENTED") return false;
+  return (await countOutstandingPullfrogThreads(ctx, pullNumber)) === 0;
+}
+
 export function ReportProgressTool(ctx: ToolContext) {
   return tool({
     name: "report_progress",
@@ -416,6 +467,12 @@ export function ReportProgressTool(ctx: ToolContext) {
     parameters: ReportProgress,
     execute: execute(async (params) => {
       if (params.no_review_needed) {
+        if (await isAwaitingApproval(ctx)) {
+          throw new Error(
+            "no_review_needed refused: Pullfrog holds no approval on this PR (a push dismissed it, or no review has approved it) and none of its findings is open, so skipping the review leaves the PR unapproved. " +
+              `submit \`${formatMcpToolRef(ctx.agentId, "create_pull_request_review")}\` instead: approve unless an earlier Pullfrog concern, inline or in a review body, still stands, and otherwise name it in a non-approving review.`
+          );
+        }
         ctx.toolState.noReviewNeededSha = primaryRepoState(ctx.toolState).checkoutSha;
       }
       // a standalone comment already delivered this run's answer to its own
@@ -479,34 +536,52 @@ export function ReportProgressTool(ctx: ToolContext) {
 }
 
 /**
+ * A submitted review obsoletes the progress comment, unless it landed on a PR that an
+ * issue merely named: the issue then keeps a link to it, or its requester sees nothing.
+ */
+export async function retireProgressCommentForReview(
+  ctx: ToolContext,
+  reviewUrl: string
+): Promise<void> {
+  if (!isIssueTarget(ctx.payload.event)) {
+    await deleteProgressComment(ctx);
+    return;
+  }
+  ctx.toolState.todoTracker?.cancel();
+  await ctx.toolState.todoTracker?.settled();
+  await reportProgress(ctx, { body: `Review submitted: ${reviewUrl}` });
+  ctx.toolState.finalSummaryWritten = true;
+}
+
+/**
  * Delete the progress comment if it exists.
- * Used by main.ts for stranded-comment cleanup (orphaned "Leaping into action" or
+ * Used by runLifecycle.ts for stranded-comment cleanup (orphaned "Leaping into action" or
  * checklist left by the todo tracker when the agent didn't call report_progress).
- * Sets progressComment to null so subsequent report_progress calls are no-ops.
+ * Sets progressComment to closed so subsequent report_progress calls are no-ops.
  */
 export async function deleteProgressComment(ctx: ToolContext): Promise<boolean> {
   const existing = ctx.toolState.progressComment;
-  if (!existing) {
+  if (existing.status !== "open") {
     // nothing to delete, but still close the surface. callers reach here once the
     // run's durable artifact has landed (review submitted, fix approved), so a later
     // report_progress must not open a fresh comment — which it otherwise would when
     // the dispatcher never seeded one under `progressComments: disabled`.
-    ctx.toolState.progressComment = null;
+    ctx.toolState.progressComment = { status: "closed" };
     return false;
   }
 
   try {
     await deleteProgressCommentApi(
       { octokit: ctx.octokit, owner: ctx.repo.owner, repo: ctx.repo.name },
-      existing
+      existing.comment
     );
   } catch (error) {
     // ignore 404 - comment already deleted
     if (!isNotFoundError(error)) throw error;
   }
 
-  // set to null (not undefined) so report_progress skips instead of creating a new comment
-  ctx.toolState.progressComment = null;
+  // set to closed (not unseeded) so report_progress skips instead of creating a new comment
+  ctx.toolState.progressComment = { status: "closed" };
 
   return true;
 }
@@ -573,11 +648,17 @@ async function deleteProgressReplyInThread(
   threadRootId: number | undefined
 ): Promise<void> {
   const progress = ctx.toolState.progressComment;
-  if (progress?.type !== "review" || threadRootId === undefined) return;
+  if (
+    progress.status !== "open" ||
+    progress.comment.type !== "review" ||
+    threadRootId === undefined
+  ) {
+    return;
+  }
   const seeded = await ctx.octokit.rest.pulls.getReviewComment({
     owner: ctx.repo.owner,
     repo: ctx.repo.name,
-    comment_id: progress.id,
+    comment_id: progress.comment.id,
   });
   if (seeded.data.in_reply_to_id !== threadRootId) return;
   await deleteProgressComment(ctx);
@@ -593,6 +674,7 @@ export function ReplyToReviewCommentTool(ctx: ToolContext) {
       "Call exactly ONCE per parent comment you address in AddressReviews mode — duplicate calls with the same body are a no-op. Keep replies extremely brief (1 sentence max).",
     parameters: ReplyToReviewComment,
     execute: execute(async ({ pull_number, comment_id, body }) => {
+      assertOwnTarget(ctx, pull_number);
       const bodyWithFooter = addFooter(ctx, body);
 
       // guard against duplicate reply submissions in the same session.

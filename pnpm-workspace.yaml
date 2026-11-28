@@ -1,5 +1,20 @@
 packages: [] # prevent looking upwards for the workspace root
+# this install has never run these scripts; nub 0.10 fails an install that skips one unnamed.
+neverBuiltDependencies:
+  - '@opencode/cli'
+  - agent-browser
 minimumReleaseAgeExclude:
-  - '@openai/codex@0.159.2 || 0.159.2-linux-x64 || 0.159.2-linux-arm64 || 0.159.2-darwin-x64 || 0.159.2-darwin-arm64 || 0.159.2-win32-x64 || 0.159.2-win32-arm64'
-  - '@openai/codex-sdk@0.159.2'
-  - yes@0.2.4
+  - '@openai/codex@0.169.1 || 0.169.1-linux-x64 || 0.169.1-linux-arm64 || 0.169.1-darwin-x64 || 0.169.1-darwin-arm64 || 0.169.1-win32-x64 || 0.169.1-win32-arm64'
+  - '@openai/codex-sdk@0.169.1'
+  - '@anthropic-ai/claude-code@2.1.321'
+  - '@anthropic-ai/claude-code-darwin-arm64@2.1.321'
+  - '@anthropic-ai/claude-code-darwin-x64@2.1.321'
+  - '@anthropic-ai/claude-code-linux-arm64@2.1.321'
+  - '@anthropic-ai/claude-code-linux-arm64-musl@2.1.321'
+  - '@anthropic-ai/claude-code-linux-x64@2.1.321'
+  - '@anthropic-ai/claude-code-linux-x64-musl@2.1.321'
+  - '@anthropic-ai/claude-code-win32-arm64@2.1.321'
+  - '@anthropic-ai/claude-code-win32-x64@2.1.321'
+  - '@openai/codex@0.165.0 || 0.165.0-linux-x64 || 0.165.0-linux-arm64 || 0.165.0-darwin-x64 || 0.165.0-darwin-arm64 || 0.165.0-win32-x64 || 0.165.0-win32-arm64'
+  - '@openai/codex-sdk@0.165.0'
+  - yes@0.2.7

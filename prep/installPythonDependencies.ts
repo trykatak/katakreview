@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { log } from "../utils/cli.ts";
+import { buildSandboxedCommand } from "../utils/sandbox.ts";
 import { filterEnvForUntrustedCode } from "../utils/secrets.ts";
 import { spawn } from "../utils/subprocess.ts";
 import type {
@@ -82,11 +83,9 @@ const TOOL_INSTALL_COMMANDS: Record<string, string[]> = {
 };
 
 async function isCommandAvailable(command: string): Promise<boolean> {
-  const result = await spawn({
-    cmd: "which",
-    args: [command],
-    env: filterEnvForUntrustedCode(),
-  });
+  const result = await spawn(
+    buildSandboxedCommand({ cmd: "which", args: [command], env: filterEnvForUntrustedCode() })
+  );
   return result.exitCode === 0;
 }
 
@@ -99,10 +98,10 @@ async function installTool(name: string): Promise<string | null> {
 
   log.info(`» installing ${name}...`);
   const [cmd, ...args] = installCmd;
+  // sandbox tool provisioning too: a repo pip.conf can repoint the index at an
+  // attacker sdist whose setup.py runs during `pip install poetry`.
   const result = await spawn({
-    cmd,
-    args,
-    env: filterEnvForUntrustedCode(),
+    ...buildSandboxedCommand({ cmd, args, env: filterEnvForUntrustedCode() }),
     onStderr: (chunk) => process.stderr.write(chunk),
   });
 
@@ -190,11 +189,12 @@ export const installPythonDependencies: PrepDefinition = {
     const [cmd, ...args] = config.installCmd;
     const fullCommand = `${cmd} ${args.join(" ")}`;
     log.info(`» running: ${fullCommand}`);
-    const result = await spawn({
-      cmd,
-      args,
-      env: filterEnvForUntrustedCode(),
-    });
+    // setup.py / build backends / local path deps execute arbitrary code, so run
+    // the install in a fresh PID namespace (no action /proc to read) with filtered
+    // env. python has no --ignore-scripts, so this is the only lever here.
+    const result = await spawn(
+      buildSandboxedCommand({ cmd, args, env: filterEnvForUntrustedCode() })
+    );
 
     const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
     if (output) {

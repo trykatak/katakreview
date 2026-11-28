@@ -5,8 +5,13 @@ import { type } from "arktype";
 import * as yes from "yes";
 import { resolveBodyAssets } from "../utils/body.ts";
 import { stripExistingFooter } from "../utils/buildPullfrogFooter.ts";
-import { isPullfrog } from "../utils/isPullfrog.ts";
+import { getGraphqlRateLimitResetMs } from "../utils/github.ts";
+import { isPullfrog, mentionableText, mentionHandles } from "../utils/isPullfrog.ts";
+import { retryTransientOctokit } from "../utils/isTransientNetworkError.ts";
 import { log } from "../utils/log.ts";
+import { isOutsideAuthor } from "../utils/payload.ts";
+import { getThumbsUpCommentIds } from "../utils/thumbsUp.ts";
+import { assertOwnTarget, isReaderRun } from "./currentObject.ts";
 import type { ToolContext } from "./server.ts";
 import { execute, tool } from "./shared.ts";
 
@@ -16,6 +21,7 @@ const COMMENTS_PER_THREAD = 50;
 // GraphQL query to fetch all review threads for a PR with full comment history.
 // paginated: a first-100 cap silently dropped every thread past page one on
 // exactly the long-lived PRs where prior-review context matters most (#1193).
+// no per-comment connection may be nested here: reactors made each page 51 points (#1509).
 export const REVIEW_THREADS_QUERY = `
 query ($owner: String!, $name: String!, $prNumber: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -32,6 +38,7 @@ query ($owner: String!, $name: String!, $prNumber: Int!, $cursor: String) {
           isOutdated
           comments(first: ${COMMENTS_PER_THREAD}) {
             nodes {
+              id
               fullDatabaseId
               body
               bodyHTML
@@ -41,18 +48,10 @@ query ($owner: String!, $name: String!, $prNumber: Int!, $cursor: String) {
               startLine
               originalLine
               originalStartLine
-              author { login }
+              author { login __typename }
               pullRequestReview {
                 databaseId
                 author { login }
-              }
-              reactionGroups {
-                content
-                reactors(first: 10) {
-                  nodes {
-                    ... on Actor { login }
-                  }
-                }
               }
             }
           }
@@ -64,6 +63,7 @@ query ($owner: String!, $name: String!, $prNumber: Int!, $cursor: String) {
 `;
 
 export type ReviewThreadComment = {
+  id: string;
   fullDatabaseId: string | null;
   body: string;
   bodyHTML: string;
@@ -73,15 +73,11 @@ export type ReviewThreadComment = {
   startLine: number | null;
   originalLine: number | null;
   originalStartLine: number | null;
-  author: { login: string } | null;
+  author: { login: string; __typename: string } | null;
   pullRequestReview: {
     databaseId: number | null;
     author: { login: string } | null;
   } | null;
-  reactionGroups: Array<{
-    content: string;
-    reactors: { nodes: Array<{ login: string } | null> | null } | null;
-  }> | null;
 };
 
 export type ReviewThread = {
@@ -308,19 +304,6 @@ export const GetReviewComments = type({
   ),
 });
 
-function hasThumbsUpFrom(comment: ReviewThreadComment, username: string): boolean {
-  if (!comment.reactionGroups) return false;
-  const thumbsUp = comment.reactionGroups.find((g) => g.content === "THUMBS_UP");
-  if (!thumbsUp?.reactors?.nodes) return false;
-  const needle = username.toLowerCase();
-  return thumbsUp.reactors.nodes.some((r) => r?.login?.toLowerCase() === needle);
-}
-
-function threadHasThumbsUpFrom(thread: ReviewThread, username: string): boolean {
-  const comments = thread.comments?.nodes ?? [];
-  return comments.some((c) => c && hasThumbsUpFrom(c, username));
-}
-
 /**
  * formats thread blocks into markdown with TOC and line numbers.
  * extracted for testability.
@@ -516,6 +499,8 @@ const fetchAllReviewThreads = yes.query({
     return threads;
   },
   ttl: 60_000,
+  // inside the shared in-flight request, so one 5xx does not fail every parallel caller (#1582)
+  retry: retryTransientOctokit,
   name: "reviewThreads",
 });
 
@@ -531,7 +516,22 @@ const fetchPrFiles = yes.query({
       per_page: 100,
     }),
   ttl: 60_000,
+  retry: retryTransientOctokit,
   name: "prFiles",
+});
+
+/** cached like the threads themselves, so a run re-reading its review looks each author up once */
+const fetchPermissionLevel = yes.query({
+  run: async (key: { owner: string; name: string; username: string }, ctx: { octokit: Octokit }) =>
+    (
+      await ctx.octokit.rest.repos.getCollaboratorPermissionLevel({
+        owner: key.owner,
+        repo: key.name,
+        username: key.username,
+      })
+    ).data.permission,
+  ttl: 60_000,
+  name: "permissionLevel",
 });
 
 /**
@@ -572,13 +572,51 @@ async function getReviewThreads(input: GetReviewDataInput) {
   });
 
   if (input.approvedBy) {
-    const username = input.approvedBy;
-    return threadsForReview.filter((thread) => threadHasThumbsUpFrom(thread, username));
+    const comments = threadsForReview.flatMap((thread) => thread.comments?.nodes ?? []);
+    const approved = await getThumbsUpCommentIds(
+      { octokit: input.octokit },
+      { commentIds: comments.flatMap((c) => (c ? [c.id] : [])), username: input.approvedBy }
+    );
+    return threadsForReview.filter((thread) =>
+      thread.comments?.nodes?.some((c) => c && approved.has(c.id))
+    );
   }
 
   if (!input.addressScope) return threadsForReview;
 
   return [...threadsForReview, ...concurrentThreads(allThreads, threadsForReview, input)];
+}
+
+/**
+ * What a push-capable run may read as feedback: the review it asked for, and beyond
+ * it only comments from a bot or from someone who can push here themselves.
+ * The server clamps a run by whoever dispatched it alone, so without this a
+ * stranger's reply in that review's thread, or a stranger's concurrent thread,
+ * could steer the push (#1484). A failed lookup proves nothing and drops the comment.
+ */
+async function writerComments(input: GetReviewDataInput, threads: ReviewThread[]) {
+  const vouched = (c: ReviewThreadComment) =>
+    c.author?.__typename === "Bot" || c.pullRequestReview?.databaseId === input.reviewId;
+  const comments = threads.flatMap((thread) => thread.comments?.nodes ?? []);
+  const logins = new Set(
+    comments.flatMap((c) => (c?.author && !vouched(c) ? [c.author.login] : []))
+  );
+  const writers = new Set<string>();
+  await Promise.all(
+    [...logins].map(async (username) => {
+      const permission = await fetchPermissionLevel(
+        { owner: input.owner, name: input.name, username },
+        { octokit: input.octokit }
+      ).catch(() => "none");
+      if (permission === "admin" || permission === "write") writers.add(username);
+    })
+  );
+  return threads.flatMap((thread) => {
+    const nodes = (thread.comments?.nodes ?? []).filter(
+      (c) => c && (vouched(c) || (c.author && writers.has(c.author.login)))
+    );
+    return nodes.length > 0 ? [{ ...thread, comments: { nodes } }] : [];
+  });
 }
 
 /**
@@ -633,16 +671,13 @@ export function concurrentThreads(
 /**
  * Mirrors the server-side `containsTriggerPhrase` gate that decided this run was
  * dispatched at all: blockquoted mentions don't count, so quoting someone else's
- * `@pullfrog` while replying doesn't pull an unrelated thread into scope.
+ * `@pullfrog` while replying doesn't pull an unrelated thread into scope. Neither
+ * does one shown in code.
  */
 function mentionsPullfrog(body: string | null | undefined): boolean {
   if (!body) return false;
-  return body
-    .split(/\r?\n/)
-    .filter((line) => !line.trim().startsWith(">"))
-    .join("\n")
-    .toLowerCase()
-    .includes("@pullfrog");
+  const text = mentionableText(body).toLowerCase();
+  return mentionHandles().some((handle) => text.includes(handle));
 }
 
 interface GetReviewDataInput {
@@ -660,6 +695,8 @@ interface GetReviewDataInput {
    * to the dispatching review exactly as before.
    */
   addressScope?: "all" | "mentions" | undefined;
+  /** whether this run can push, which is what makes a comment's author matter */
+  canPush: boolean;
   tmpdir: string;
   githubToken: string;
 }
@@ -759,6 +796,15 @@ export async function getReviewData(input: GetReviewDataInput): Promise<
   });
   try {
     return await Promise.race([fetchReviewData(input, stage), deadline]);
+  } catch (error) {
+    // `@octokit/plugin-throttling`'s refusal; without this an agent retried it 22 times in a second (#1509)
+    if (!(error instanceof Error) || error.message !== "GraphQL Rate Limit Exceeded") throw error;
+    const resetMs = getGraphqlRateLimitResetMs();
+    const until = resetMs ? ` until ${new Date(resetMs).toISOString()}` : "";
+    throw new Error(
+      `GitHub's GraphQL budget for this installation is exhausted${until}. prior-review context is unavailable for this run — do not retry; proceed without it and say in the review that prior threads could not be read.`,
+      { cause: error }
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -783,7 +829,9 @@ async function fetchReviewData(
       review_id: input.reviewId,
       headers: { accept: "application/vnd.github.full+json" },
     }),
-    getReviewThreads(input),
+    getReviewThreads(input).then((threads) =>
+      input.canPush ? writerComments(input, threads) : threads
+    ),
   ]);
 
   // skip listFiles when there are no threads — prFiles is only used for
@@ -861,6 +909,7 @@ export function GetReviewCommentsTool(ctx: ToolContext) {
         reviewId: params.review_id,
         approvedBy,
         addressScope: ctx.payload.event.address_scope,
+        canPush: ctx.payload.push !== "disabled",
         tmpdir: ctx.tmpdir,
         githubToken: ctx.githubInstallationToken,
       });
@@ -888,6 +937,7 @@ export function GetReviewCommentsTool(ctx: ToolContext) {
       const filename = `review-${params.review_id}-threads.md`;
       const commentsPath = join(tempDir, filename);
       writeFileSync(commentsPath, formatted.content);
+      ctx.toolState.handedOver.add(commentsPath);
       log.debug(`wrote ${threadBlocks.length} threads to ${commentsPath}`);
 
       return {
@@ -956,6 +1006,18 @@ export function ListPullRequestReviewsTool(ctx: ToolContext) {
   });
 }
 
+const REVIEW_THREAD_PR_QUERY = `
+query($threadId: ID!) {
+  node(id: $threadId) {
+    ... on PullRequestReviewThread {
+      pullRequest {
+        number
+      }
+    }
+  }
+}
+`;
+
 const RESOLVE_REVIEW_THREAD_MUTATION = `
 mutation($threadId: ID!) {
   resolveReviewThread(input: {threadId: $threadId}) {
@@ -971,6 +1033,13 @@ export const ResolveReviewThread = type({
   thread_id: type.string.describe("The GraphQL node ID of the review thread to resolve"),
 });
 
+/** triggers where a human argues with a finding, as opposed to a review run resolving its own */
+const DISCUSSION_TRIGGERS = new Set([
+  "pull_request_review_comment_created",
+  "pull_request_review_submitted",
+  "issue_comment_created",
+]);
+
 export function ResolveReviewThreadTool(ctx: ToolContext) {
   return tool({
     name: "resolve_review_thread",
@@ -981,6 +1050,28 @@ export function ResolveReviewThreadTool(ctx: ToolContext) {
       "Do not resolve threads that are already resolved, threads where no action was taken (unless you are withdrawing your own finding), or threads where you disagree with the feedback.",
     parameters: ResolveReviewThread,
     execute: execute(async (params) => {
+      // resolving Pullfrog's last finding dispatches a re-review that can approve,
+      // so arguing a finding away is not something a stranger can do through us
+      if (
+        DISCUSSION_TRIGGERS.has(ctx.payload.event.trigger) &&
+        isOutsideAuthor(ctx.payload.event)
+      ) {
+        return {
+          thread_id: params.thread_id,
+          is_resolved: false,
+          success: false,
+          message:
+            "this run was started by someone without write access, so it cannot resolve review threads. reply instead and leave the thread for a maintainer.",
+        };
+      }
+      if (isReaderRun(ctx)) {
+        const thread = await ctx.octokit.graphql<{
+          node: { pullRequest?: { number: number } } | null;
+        }>(REVIEW_THREAD_PR_QUERY, { threadId: params.thread_id });
+        const prNumber = thread.node?.pullRequest?.number;
+        if (prNumber === undefined) throw new Error(`review thread ${params.thread_id} not found`);
+        assertOwnTarget(ctx, prNumber);
+      }
       try {
         const response = await ctx.octokit.graphql<{
           resolveReviewThread: {

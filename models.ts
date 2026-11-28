@@ -89,7 +89,7 @@ interface ModelDef {
   /** concrete models.dev specifier, e.g. "anthropic/claude-opus-4-6" */
   resolve: string;
   /** full models.dev specifier for the OpenRouter equivalent, e.g. "openrouter/anthropic/claude-opus-4.6" */
-  openRouterResolve?: string;
+  openRouterResolve?: string | undefined;
   preferred?: boolean;
   envVars?: readonly string[];
   isFree?: boolean;
@@ -103,11 +103,15 @@ interface ModelDef {
    * use as its lens-fanout subagent (e.g. claude-opus → "claude-sonnet"). */
   subagentModel?: string;
   /** effort rungs accepted on the direct route, ascending — see ModelAlias.effort */
-  effort?: readonly string[];
+  effort?: readonly string[] | undefined;
   /** effort rungs on the OpenRouter route when they differ — see ModelAlias.openRouterEffort */
-  openRouterEffort?: readonly string[];
+  openRouterEffort?: readonly string[] | undefined;
   /** hide from selectable lists. does NOT affect resolution; for that use `fallback`. */
   hidden?: boolean;
+  /** `resolve` and `openRouterResolve` are chosen by hand (a rolling `~…-latest` pointer, a `-pro`
+   * id models.dev lacks, a dated or held-back build), so the server never looks them up by
+   * models.dev's canonical id. see wiki/model-resolution.md. */
+  pinned?: boolean;
 }
 
 export interface ProviderConfig {
@@ -127,7 +131,8 @@ function provider(config: ProviderConfig): ProviderConfig {
   return config;
 }
 
-export const providers = {
+/** this build's own registry. `providers` starts as this copy and `installProviders` replaces it. */
+export const bundledProviders = {
   anthropic: provider({
     displayName: "Anthropic",
     envVars: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
@@ -141,13 +146,14 @@ export const providers = {
       // API is the source of truth (#959).
       "claude-fable": {
         displayName: "Claude Fable",
-        resolve: "anthropic/claude-fable-5-1",
+        resolve: "anthropic/claude-fable-5-2",
         effort: ["low", "medium", "high", "xhigh", "max"],
         // rolling alias: models.dev's OpenRouter mirror lags brand-new pinned
         // versions (claude-fable-5 was missing there when this was added), so track ~…-latest to
         // stay catalog-valid and auto-follow version bumps.
         openRouterResolve: "openrouter/~anthropic/claude-fable-latest",
         subagentModel: "claude-sonnet",
+        pinned: true,
       },
       "claude-opus": {
         displayName: "Claude Opus",
@@ -167,6 +173,7 @@ export const providers = {
         displayName: "Claude Haiku",
         resolve: "anthropic/claude-haiku-5-5",
         effort: ["low", "medium", "high", "xhigh", "max"],
+        openRouterEffort: ["none", "low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/anthropic/claude-haiku-5.5",
       },
     },
@@ -182,16 +189,16 @@ export const providers = {
       // / GPT Mini tiering and are carried below as deprecated aliases.
       "gpt-astra": {
         displayName: "GPT Astra",
-        resolve: "openai/gpt-6-astra",
+        resolve: "openai/gpt-6.2-astra",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6-astra",
+        openRouterResolve: "openrouter/openai/gpt-6.2-astra",
         subagentModel: "gpt-sol",
       },
       "gpt-sol": {
         displayName: "GPT Sol",
-        resolve: "openai/gpt-6.1-sol",
+        resolve: "openai/gpt-6.2-sol",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6.1-sol",
+        openRouterResolve: "openrouter/openai/gpt-6.2-sol",
         preferred: true,
         subagentModel: "gpt-terra",
       },
@@ -201,18 +208,19 @@ export const providers = {
       "gpt-sol-pro": {
         displayName: "GPT Sol Pro",
         description: "Maximum reasoning effort",
-        resolve: "openai/gpt-6.1-sol",
+        resolve: "openai/gpt-6.2-sol",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6.1-sol-pro",
+        openRouterResolve: "openrouter/openai/gpt-6.2-sol-pro",
         subagentModel: "gpt-sol",
+        pinned: true,
       },
       // gpt-5.6's balanced mid-tier. selectable on its own and doubles as Sol's
       // cheaper lens-fanout subagent — replaces the old hidden gpt-5.4 target.
       "gpt-terra": {
         displayName: "GPT Terra",
-        resolve: "openai/gpt-5.6-terra",
+        resolve: "openai/gpt-6.1-terra",
         effort: ["none", "low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-5.6-terra",
+        openRouterResolve: "openrouter/openai/gpt-6.1-terra",
       },
       "gpt-luna": {
         displayName: "GPT Luna",
@@ -264,6 +272,7 @@ export const providers = {
         openRouterResolve: "openrouter/openai/gpt-5.4",
         fallback: "openai/gpt-sol",
       },
+      // deprecated on models.dev 2026-11-23 — folds stored pins forward to Sol.
       o3: {
         displayName: "O3",
         resolve: "openai/o3",
@@ -274,6 +283,7 @@ export const providers = {
         // than omitting the field: an absent openRouterEffort falls through to
         // `effort` and would send a rung this route rejects.
         openRouterEffort: [],
+        fallback: "openai/gpt-sol",
       },
     },
   }),
@@ -283,15 +293,41 @@ export const providers = {
     models: {
       "gemini-pro": {
         displayName: "Gemini Pro",
-        resolve: "google/gemini-3.1-pro-preview",
+        resolve: "google/gemini-4-argon",
         effort: ["low", "medium", "high"],
-        openRouterResolve: "openrouter/google/gemini-3.1-pro-preview",
+        openRouterResolve: "openrouter/google/gemini-4-argon",
         preferred: true,
         // Inherit (subagents stay on Pro). Google has no in-between tier;
         // dropping to Flash for review work was a meaningful capability cliff
         // (Flash missed the catastrophic camelCase/snake_case mismatch in
         // the v4 e2e test). Pro is cost-effective enough to use for both
         // orchestrator and lenses.
+      },
+      // an additional tier beside Argon, not its successor: Google keeps Argon as
+      // the default for most work and positions Carbon for the hardest tasks.
+      "gemini-carbon": {
+        displayName: "Gemini Carbon",
+        resolve: "google/gemini-4-carbon",
+        effort: ["low", "medium", "high"],
+        openRouterResolve: "openrouter/google/gemini-4-carbon",
+        subagentModel: "gemini-pro",
+      },
+      // gemini 4's fast tier at twice 3.8 flash's price, so a separate pick rather than
+      // a gemini-flash bump that would silently double what flash users pay.
+      "gemini-hydrogen": {
+        displayName: "Gemini Hydrogen",
+        resolve: "google/gemini-4-hydrogen",
+        effort: ["low", "medium", "high", "xhigh"],
+        openRouterResolve: "openrouter/google/gemini-4-hydrogen",
+      },
+      // gemini 4's fast frontier coding tier, priced above argon ($3/$15 vs $2/$10), so a
+      // separate pick; review subagents drop to gemini-pro, as carbon's do.
+      "gemini-neon": {
+        displayName: "Gemini Neon",
+        resolve: "google/gemini-4-neon",
+        effort: ["low", "medium", "high", "xhigh"],
+        openRouterResolve: "openrouter/google/gemini-4-neon",
+        subagentModel: "gemini-pro",
       },
       "gemini-flash": {
         displayName: "Gemini Flash",
@@ -322,8 +358,9 @@ export const providers = {
       "grok-4.3": {
         displayName: "Grok 4.3",
         resolve: "xai/grok-4.3",
-        effort: ["none", "low", "medium", "high"],
+        effort: ["none", "low", "medium", "high", "xhigh"],
         openRouterResolve: "openrouter/x-ai/grok-4.3",
+        openRouterEffort: ["none", "low", "medium", "high"],
       },
       // legacy aliases — xAI retired the entire fast/code-fast line on
       // 2026-05-15 (https://docs.x.ai/developers/migration/may-15-deprecation)
@@ -370,27 +407,23 @@ export const providers = {
         // models.dev gave the direct id V4.1-Flash's ladder on 2026-09-21, which
         // is what DeepSeek now serves under it — and the same as the Router pin's.
         effort: ["low", "high", "max"],
+        openRouterEffort: ["none", "low", "high", "max"],
         openRouterResolve: "openrouter/deepseek/deepseek-v4-pro-0813",
         preferred: true,
       },
       // V4.1-Flash (2026-09-10) retired `deepseek-v4-flash`; DeepSeek's /models
-      // now lists the unversioned `deepseek-flash`, so the direct resolve is the
-      // rolling id at the same price. OpenRouter treats V4.1 as its own id
-      // (`deepseek/deepseek-v4.1-flash`, $0.15/$0.6, cache $0.003) and its
-      // `~deepseek/deepseek-v4-flash-latest` pointer still served 0731 on
-      // 2026-09-11, so this is a pinned id rather than the pointer and the next
-      // Flash release is a catalog edit (the bump cron flags it). this target is
-      // the funded OSS default: priced on the measured OSS token mix at x1.34
-      // the pointer's $0.0531/run on the DeepSeek-hosted endpoint — see
-      // wiki/oss-model-allowlist.md. the bare `deepseek-v4-flash` on OpenRouter
-      // is still the April preview, so that route can never use it. both routes
-      // publish `low, high, max`; the OSS effort floor pins `high` by name.
+      // now lists the unversioned `deepseek-flash`, upgraded in place (1017 on
+      // 2026-10-17). OpenRouter forks every snapshot into its own dated id, so the
+      // OpenRouter target is NOT pinned: the served registry follows models.dev's
+      // canonical id for `deepseek-flash` onto the matching OpenRouter id. this
+      // target is the funded OSS default — see wiki/oss-model-allowlist.md. the
+      // OSS effort floor pins `high` by name.
       "deepseek-flash": {
         displayName: "DeepSeek Flash",
         resolve: "deepseek/deepseek-flash",
         effort: ["low", "high", "max"],
-        openRouterEffort: ["low", "high", "max"],
-        openRouterResolve: "openrouter/deepseek/deepseek-v4.1-flash",
+        openRouterEffort: ["none", "low", "high", "max"],
+        openRouterResolve: "openrouter/deepseek/deepseek-v4.1-flash-1017",
       },
       // legacy aliases — deepseek retires these on 2026-07-24; transparently
       // upgrade existing users to the v4 family via the fallback chain.
@@ -414,12 +447,14 @@ export const providers = {
     models: {
       // Moonshot's premium 1M-context multimodal reasoning flagship — pricier
       // than K2.7-code, so it's the preferred BYOK pick but NOT the subsidized
-      // efficient default (that stays K2 via AUTO_EFFICIENT).
+      // efficient default (that stays K2 via AUTO_EFFICIENT). the slug tracks the
+      // K3 line: K3.1 Pro is its post-trained successor, at $2/$10 against K3's $3/$15.
       "kimi-k3": {
         displayName: "Kimi K3",
-        resolve: "moonshotai/kimi-k3",
+        resolve: "moonshotai/kimi-k3.1-pro",
         effort: ["low", "high", "max"],
-        openRouterResolve: "openrouter/moonshotai/kimi-k3",
+        openRouterEffort: ["none", "low", "high", "max"],
+        openRouterResolve: "openrouter/moonshotai/kimi-k3.1-pro",
         preferred: true,
         subagentModel: "kimi-k2",
       },
@@ -427,6 +462,9 @@ export const providers = {
         displayName: "Kimi K2",
         resolve: "moonshotai/kimi-k2.7-code",
         openRouterResolve: "openrouter/moonshotai/kimi-k2.7-code",
+        // models.dev deprecated Moonshot's whole K2 line (k2.6, k2.7-code and its highspeed twin) on
+        // 2026-11-26, leaving K3 as the only direct build; stored picks fold forward to it.
+        fallback: "moonshotai/kimi-k3",
       },
     },
   }),
@@ -472,7 +510,7 @@ export const providers = {
         displayName: "Kimi K3",
         description: "1M context, but only on Allegretto and above · Moderato caps it at 256K",
         resolve: "kimi-code-plan-cn/k3",
-        effort: ["low", "high", "max"],
+        effort: ["none", "low", "high", "max"],
         subagentModel: "kimi-k2",
       },
       // `preferred` sits on the 256K variant rather than the 1M flagship, which
@@ -487,7 +525,7 @@ export const providers = {
         displayName: "Kimi K3 256K",
         description: "Same model at 256K for ~half the quota · Moderato or above",
         resolve: "kimi-code-plan-cn/k3-256k",
-        effort: ["low", "high", "max"],
+        effort: ["none", "low", "high", "max"],
         preferred: true,
         subagentModel: "kimi-k2",
       },
@@ -495,9 +533,10 @@ export const providers = {
         displayName: "Kimi K2",
         description: "Included in every Kimi membership tier",
         resolve: "kimi-code-plan-cn/kimi-for-coding",
-        // models.dev published this ladder on 2026-09-14; the catalog gate
-        // mirrors it, so main was red until the alias carried it too.
-        effort: ["low", "high", "max"],
+        // models.dev published `low, high, max` on 2026-09-14 and added `none`
+        // on 2026-10-19; the catalog gate mirrors it, so main was red until the
+        // alias carried it too.
+        effort: ["none", "low", "high", "max"],
       },
       "kimi-k2-highspeed": {
         displayName: "Kimi K2 HighSpeed",
@@ -523,6 +562,20 @@ export const providers = {
         effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/meta/muse-spark-1.3",
         preferred: true,
+      },
+      // Meta's top tier (2026-10-12) and its cost-efficient tier (2026-11-09),
+      // on the same four routes and API as Muse Spark.
+      "muse-wonder": {
+        displayName: "Muse Wonder",
+        resolve: "meta/muse-wonder-1.0",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/meta/muse-wonder",
+      },
+      "muse-ember": {
+        displayName: "Muse Ember",
+        resolve: "meta/muse-ember-1.0",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/meta/muse-ember",
       },
       // the Contributor tier: the same model at $0.10 / $0.20 (cache read
       // $0.002) because Meta trains on the prompts and completions. an opt-in
@@ -560,10 +613,11 @@ export const providers = {
       // the Anthropic access grant `anthropic/claude-fable` still needs.
       "claude-fable": {
         displayName: "Claude Fable",
-        resolve: "opencode/claude-fable-5-1",
+        resolve: "opencode/claude-fable-5-2",
         effort: ["low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/~anthropic/claude-fable-latest",
         subagentModel: "claude-sonnet",
+        pinned: true,
       },
       "claude-opus": {
         displayName: "Claude Opus",
@@ -587,37 +641,39 @@ export const providers = {
         displayName: "Claude Haiku",
         resolve: "opencode/claude-haiku-5-5",
         effort: ["low", "medium", "high", "xhigh", "max"],
+        openRouterEffort: ["none", "low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/anthropic/claude-haiku-5.5",
       },
       "gpt-sol": {
         displayName: "GPT Sol",
-        resolve: "opencode/gpt-6.1-sol",
+        resolve: "opencode/gpt-6.2-sol",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6.1-sol",
+        openRouterResolve: "openrouter/openai/gpt-6.2-sol",
         subagentModel: "gpt-terra",
       },
       "gpt-astra": {
         displayName: "GPT Astra",
-        resolve: "opencode/gpt-6-astra",
+        resolve: "opencode/gpt-6.2-astra",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6-astra",
+        openRouterResolve: "openrouter/openai/gpt-6.2-astra",
         subagentModel: "gpt-sol",
       },
       // see openai/gpt-sol-pro — Zen has no -pro id, so direct resolves to plain Sol.
       "gpt-sol-pro": {
         displayName: "GPT Sol Pro",
         description: "Maximum reasoning effort",
-        resolve: "opencode/gpt-6.1-sol",
+        resolve: "opencode/gpt-6.2-sol",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6.1-sol-pro",
+        openRouterResolve: "openrouter/openai/gpt-6.2-sol-pro",
         subagentModel: "gpt-sol",
+        pinned: true,
       },
       // gpt-5.6 balanced mid-tier — selectable + Sol's subagent. see openai above.
       "gpt-terra": {
         displayName: "GPT Terra",
         resolve: "opencode/gpt-5.6-terra",
         effort: ["none", "low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-5.6-terra",
+        openRouterResolve: "openrouter/openai/gpt-6.1-terra",
       },
       "gpt-luna": {
         displayName: "GPT Luna",
@@ -666,10 +722,33 @@ export const providers = {
       },
       "gemini-pro": {
         displayName: "Gemini Pro",
-        resolve: "opencode/gemini-3.1-pro",
+        resolve: "opencode/gemini-4-argon",
         effort: ["low", "medium", "high"],
-        openRouterResolve: "openrouter/google/gemini-3.1-pro-preview",
+        openRouterResolve: "openrouter/google/gemini-4-argon",
         // Inherit — see google/gemini-pro for rationale.
+      },
+      // see google/gemini-carbon.
+      "gemini-carbon": {
+        displayName: "Gemini Carbon",
+        resolve: "opencode/gemini-4-carbon",
+        effort: ["low", "medium", "high"],
+        openRouterResolve: "openrouter/google/gemini-4-carbon",
+        subagentModel: "gemini-pro",
+      },
+      // see google/gemini-hydrogen.
+      "gemini-hydrogen": {
+        displayName: "Gemini Hydrogen",
+        resolve: "opencode/gemini-4-hydrogen",
+        effort: ["low", "medium", "high", "xhigh"],
+        openRouterResolve: "openrouter/google/gemini-4-hydrogen",
+      },
+      // see google/gemini-neon.
+      "gemini-neon": {
+        displayName: "Gemini Neon",
+        resolve: "opencode/gemini-4-neon",
+        effort: ["low", "medium", "high", "xhigh"],
+        openRouterResolve: "openrouter/google/gemini-4-neon",
+        subagentModel: "gemini-pro",
       },
       "gemini-flash": {
         displayName: "Gemini Flash",
@@ -681,23 +760,20 @@ export const providers = {
       // so the K3 generation could never reach this block by bumping `kimi-k2`.
       "kimi-k3": {
         displayName: "Kimi K3",
-        resolve: "opencode/kimi-k3",
-        // Zen publishes a single rung for K3 where OpenRouter publishes three.
-        effort: ["max"],
-        openRouterEffort: ["low", "high", "max"],
-        openRouterResolve: "openrouter/moonshotai/kimi-k3",
+        resolve: "opencode/kimi-k3.1-pro",
+        // Zen published a single rung (`max`) for K3 until 2026-10-23; it now matches OpenRouter.
+        effort: ["low", "high", "max"],
+        openRouterEffort: ["none", "low", "high", "max"],
+        openRouterResolve: "openrouter/moonshotai/kimi-k3.1-pro",
         subagentModel: "kimi-k2",
       },
       "kimi-k2": {
         displayName: "Kimi K2",
-        // k2.7-code is UNDEPLOYED on Zen — still listed in /zen/v1/models, but
-        // the endpoint answers 400 `[NOT_FOUND] Model not found, inaccessible,
-        // and/or not deployed` (measured 2026-08-28; k2.6 200 on the same key).
-        // opencode-go is no escape: its own kimi-k2 resolves to the SAME model
-        // id. k2.6 is the newest build Zen will actually serve, and the mirror
-        // guard permits the step down because k2.7-code is in ZEN_UNDEPLOYED.
-        resolve: "opencode/kimi-k2.6",
+        resolve: "opencode/kimi-k2.7-code",
         openRouterResolve: "openrouter/moonshotai/kimi-k2.7-code",
+        // Zen serves no K2 build since 2026-11-20: k2.6 answers 410 ModelDeprecated and k2.7-code
+        // 410 "Endpoint is unavailable", while k3 answers on the same key. drop this once one returns.
+        fallback: "opencode/kimi-k3",
       },
       // M3 is its own line beside M2, not a bump of it — same reason `kimi-k3`
       // sits beside `kimi-k2` rather than replacing it.
@@ -729,12 +805,13 @@ export const providers = {
       // Zen began listing Qwen's Max and Flash tiers in late 2026-09 (Max on
       // 09-25); until then `opencode-go` was the only Qwen route, so a Zen
       // subscriber without Go had none. Plus is still Go-only. Zen's Max entry
-      // publishes a reasoning toggle but no effort rungs.
+      // published a reasoning toggle but no effort rungs until 2026-10-23.
       "qwen-max": {
         displayName: "Qwen Max",
         resolve: "opencode/qwen3.8-max",
-        openRouterEffort: ["minimal", "low", "medium", "high", "xhigh"],
-        openRouterResolve: "openrouter/qwen/qwen3.8-max-0902",
+        effort: ["low", "medium", "xhigh"],
+        openRouterEffort: ["none", "low", "high", "xhigh"],
+        openRouterResolve: "openrouter/qwen/qwen4-max",
       },
       "qwen-flash": {
         displayName: "Qwen Flash",
@@ -769,6 +846,18 @@ export const providers = {
         openRouterResolve: "openrouter/meta/muse-spark-1.3",
         openRouterEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
       },
+      "muse-wonder": {
+        displayName: "Muse Wonder",
+        resolve: "opencode/muse-wonder-1.0",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/meta/muse-wonder",
+      },
+      "muse-ember": {
+        displayName: "Muse Ember",
+        resolve: "opencode/muse-ember-1.0",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/meta/muse-ember",
+      },
       // Zen's FREE contributor tier: the same model at $0 because Meta trains
       // on the prompts and completions. Zen served it to our key on 2026-09-12
       // without the DataPolicyError Go raises for its contributor id. see
@@ -781,6 +870,10 @@ export const providers = {
         // free to run, still gated on the provider's own OPENCODE_API_KEY —
         // see the big-pickle note above (#1077).
         isFree: true,
+        // Zen answers "Model muse-spark-1.3-contributor-free has been deprecated."
+        // since 2026-10-17 and has no free Muse Spark left; stored picks land on
+        // Big Pickle, as `exo` does, rather than on the paid `muse-spark`.
+        fallback: "opencode/big-pickle",
       },
       // Zen's FREE stealth preview (listed 2026-09-16), the big-pickle shape: an
       // anonymous vendor's model at $0 for a limited time. OpenRouter's listing:
@@ -810,6 +903,9 @@ export const providers = {
         // free to run, still gated on the provider's own OPENCODE_API_KEY —
         // see the big-pickle note above (#1077).
         isFree: true,
+        // Zen dropped the free id from `/v1/models` and models.dev deprecated it
+        // by 2026-10-19; stored picks land on Big Pickle, as `step-5-preview` does.
+        fallback: "opencode/big-pickle",
       },
       // Zen's FREE Meituan preview (listed 2026-09-25). Zen's docs: zero
       // retention, no training. Go lists the same free id, but one key reaches
@@ -821,6 +917,9 @@ export const providers = {
         // free to run, still gated on the provider's own OPENCODE_API_KEY —
         // see the big-pickle note above (#1077).
         isFree: true,
+        // Zen dropped the free id from `/v1/models` and models.dev deprecated it
+        // by 2026-10-23, with no other LongCat on Zen; stored picks land on Big Pickle.
+        fallback: "opencode/big-pickle",
       },
       // Zen's FREE stealth preview (listed 2026-10-01), the fifth promo. Zen's
       // docs: data may be used to improve the model during the free period.
@@ -863,6 +962,47 @@ export const providers = {
         // free to run, still gated on the provider's own OPENCODE_API_KEY —
         // see the big-pickle note above (#1077).
         isFree: true,
+        // Zen dropped the free id from `/v1/models` and models.dev deprecated it
+        // by 2026-10-15; stored picks land on Big Pickle, as `exo` does.
+        fallback: "opencode/big-pickle",
+      },
+      // Zen's FREE open-weights preview (listed 2026-10-05), the eighth promo.
+      // Zen's docs: no training, 30-day retention for safety. hidden until a
+      // published release carries the alias; 0.1.102 is the first.
+      beam: {
+        displayName: "Beam",
+        description: "Preview, free for a limited time",
+        resolve: "opencode/beam-free",
+        effort: ["low", "medium", "high", "xhigh", "max"],
+        // free to run, still gated on the provider's own OPENCODE_API_KEY —
+        // see the big-pickle note above (#1077).
+        isFree: true,
+      },
+      // Zen's FREE Flint 40B (listed 2026-10-21), the ninth promo: Recursive's
+      // open-weights MoE, 2.5B active. Zen's docs: free-period data may train
+      // the model, kept 30 days.
+      flint: {
+        displayName: "Flint",
+        description: "Free on Zen for a limited time",
+        resolve: "opencode/flint-40b-free",
+        effort: ["low", "medium", "high", "xhigh", "max"],
+        // free to run, still gated on the provider's own OPENCODE_API_KEY —
+        // see the big-pickle note above (#1077).
+        isFree: true,
+      },
+      // Zen's FREE stealth preview (listed 2026-11-02), the tenth promo. Zen's
+      // docs: free-period data may be retained and used to improve the model.
+      "pulse-alpha": {
+        displayName: "Pulse Alpha",
+        description: "Stealth preview; data may be used to improve it",
+        resolve: "opencode/pulse-alpha-free",
+        effort: ["low", "high", "max"],
+        // free to run, still gated on the provider's own OPENCODE_API_KEY —
+        // see the big-pickle note above (#1077).
+        isFree: true,
+        // Zen dropped the free id from `/v1/models` and models.dev deprecated it
+        // by 2026-11-07; stored picks land on Big Pickle, as `space-bunny` does.
+        fallback: "opencode/big-pickle",
       },
       // Zen's live free MiMo, and the second free row in a menu that big-pickle
       // was alone in since `mimo-v2-pro-free` lost its model.
@@ -901,7 +1041,7 @@ export const providers = {
   // base URL (`https://opencode.ai/zen/go/v1`) but authenticated with the SAME
   // `OPENCODE_API_KEY`. it carries the open-weight coding models plus a couple
   // of frontier ones, four of which are served ONLY here — Zen's `/v1/models`
-  // does not list qwen3.7-plus, mimo-v2.6-pro, longcat-2.0 or hy3. (it listed
+  // does not list qwen3.7-plus, mimo-v2.6-pro, longcat-2.5 or hy3/hy4. (it listed
   // no glm-5.3* either until 2026-09, which is why `opencode/glm` trailed on
   // 5.2, and no qwen3.8-* until late 2026-09.) so for a Go subscriber this
   // provider is not a duplicate route to Zen, it is the only route to a large
@@ -947,12 +1087,12 @@ export const providers = {
       // Moonshot — parity with moonshotai/* and openrouter/*.
       "kimi-k3": {
         displayName: "Kimi K3",
-        resolve: "opencode-go/kimi-k3",
-        // Go publishes a single rung for K3 where the OpenRouter route
-        // publishes three, so every position lands on `max` here.
-        effort: ["max"],
-        openRouterEffort: ["low", "high", "max"],
-        openRouterResolve: "openrouter/moonshotai/kimi-k3",
+        resolve: "opencode-go/kimi-k3.1-pro",
+        // Go published a single rung (`max`) for K3; K3.1 Pro publishes the
+        // same three as the direct route.
+        effort: ["low", "high", "max"],
+        openRouterEffort: ["none", "low", "high", "max"],
+        openRouterResolve: "openrouter/moonshotai/kimi-k3.1-pro",
         subagentModel: "kimi-k2",
       },
       "kimi-k2": {
@@ -973,15 +1113,13 @@ export const providers = {
       // is Go-only.
       "qwen-max": {
         displayName: "Qwen Max",
-        resolve: "opencode-go/qwen3.8-max",
-        // both routes publish rungs, and they are different sets rather than
-        // different spellings of one — OpenRouter carries a `minimal` and a
-        // `high` the Go route does not.
-        effort: ["low", "medium", "xhigh"],
-        openRouterEffort: ["minimal", "low", "medium", "high", "xhigh"],
-        // OpenRouter retired the rolling `qwen3.8-max` for a dated snapshot, so
-        // this side has to pin one; the Go route still carries the rolling id.
-        openRouterResolve: "openrouter/qwen/qwen3.8-max-0902",
+        resolve: "opencode-go/qwen4-max",
+        // both routes publish rungs; OpenRouter adds a `none` the Go route does not.
+        effort: ["low", "high", "xhigh"],
+        openRouterEffort: ["none", "low", "high", "xhigh"],
+        // OpenRouter pinned 3.8 Max to a dated snapshot (`-0902`) after retiring
+        // its rolling id; 4 Max is served under the plain id.
+        openRouterResolve: "openrouter/qwen/qwen4-max",
       },
       "qwen-plus": {
         displayName: "Qwen Plus",
@@ -1009,6 +1147,9 @@ export const providers = {
         displayName: "MiniMax M2",
         resolve: "opencode-go/minimax-m2.7",
         openRouterResolve: "openrouter/minimax/minimax-m2.7",
+        // models.dev deprecated Go's m2.7 by 2026-10-15 and Go lists no other
+        // M2; M3 is the same vendor at the same $0.30 input price.
+        fallback: "opencode-go/minimax-m3",
       },
       // Xiaomi — Go-only; Zen serves the free `mimo-v2-pro-free` promo instead.
       "mimo-pro": {
@@ -1016,20 +1157,27 @@ export const providers = {
         resolve: "opencode-go/mimo-v2.6-pro",
         openRouterResolve: "openrouter/xiaomi/mimo-v2.6-pro",
       },
-      // Meituan — Go-only.
+      // Meituan — Go-only, and BYOK since OpenRouter dropped every LongCat (2026-11-21).
       longcat: {
         displayName: "LongCat",
-        resolve: "opencode-go/longcat-2.0",
-        openRouterResolve: "openrouter/meituan/longcat-2.0",
+        resolve: "opencode-go/longcat-2.5",
       },
-      // Tencent — Go-only, and the cheapest model on the plan by an order of
-      // magnitude (0.0175/0.0725). Hy3 succeeds the Hunyuan 2.0 line, so the
+      // Tencent — Go-only (0.14/0.58). Hy3 succeeds the Hunyuan 2.0 line, so the
       // generation is part of the product name the way Kimi K2/K3 is.
       hy3: {
         displayName: "Hy3",
         resolve: "opencode-go/hy3",
         effort: ["none", "low", "high"],
         openRouterResolve: "openrouter/tencent/hy3",
+      },
+      // a sibling, not a bump of `hy3`: Hy4 (GA 2026-11-04) costs 4-6x as much on
+      // Go (0.834/2.501), so moving `hy3` would reprice every repo pinned to it.
+      hy4: {
+        displayName: "Hy4",
+        resolve: "opencode-go/hy4",
+        effort: ["none", "high"],
+        openRouterEffort: ["none", "low", "high"],
+        openRouterResolve: "openrouter/tencent/hy4",
       },
       // xAI and OpenAI — the two non-open models on the plan. same list price as
       // Zen, but a Go subscription covers them where Zen meters them.
@@ -1138,20 +1286,23 @@ export const providers = {
         openRouterResolve: "openrouter/~anthropic/claude-opus-latest",
         preferred: true,
         subagentModel: "claude-sonnet",
+        pinned: true,
       },
       "claude-sonnet": {
         displayName: "Claude Sonnet",
         resolve: "openrouter/~anthropic/claude-sonnet-latest",
         effort: ["low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/~anthropic/claude-sonnet-latest",
+        pinned: true,
       },
       "claude-haiku": {
         displayName: "Claude Haiku",
         resolve: "openrouter/~anthropic/claude-haiku-latest",
         // the rolling alias moved to Haiku 5.5 on 2026-10-07, which publishes
         // the ladder Haiku 4.5 did not.
-        effort: ["low", "medium", "high", "xhigh", "max"],
+        effort: ["none", "low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/~anthropic/claude-haiku-latest",
+        pinned: true,
       },
       // pinned to the explicit Sol/Terra/Luna tiers (not the ~openai/gpt-latest
       // rolling alias): after that rename, ~gpt-mini-latest no longer maps
@@ -1159,33 +1310,34 @@ export const providers = {
       // the chosen tiers across funding paths.
       "gpt-sol": {
         displayName: "GPT Sol",
-        resolve: "openrouter/openai/gpt-6.1-sol",
+        resolve: "openrouter/openai/gpt-6.2-sol",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6.1-sol",
+        openRouterResolve: "openrouter/openai/gpt-6.2-sol",
         subagentModel: "gpt-terra",
       },
       "gpt-astra": {
         displayName: "GPT Astra",
-        resolve: "openrouter/openai/gpt-6-astra",
+        resolve: "openrouter/openai/gpt-6.2-astra",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6-astra",
+        openRouterResolve: "openrouter/openai/gpt-6.2-astra",
         subagentModel: "gpt-sol",
       },
       // see openai/gpt-sol-pro. openrouter serves sol-pro directly on both routes.
       "gpt-sol-pro": {
         displayName: "GPT Sol Pro",
         description: "Maximum reasoning effort",
-        resolve: "openrouter/openai/gpt-6.1-sol-pro",
+        resolve: "openrouter/openai/gpt-6.2-sol-pro",
         effort: ["low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-6.1-sol-pro",
+        openRouterResolve: "openrouter/openai/gpt-6.2-sol-pro",
         subagentModel: "gpt-sol",
+        pinned: true,
       },
       // gpt-5.6 balanced mid-tier — selectable + Sol's subagent. see openai above.
       "gpt-terra": {
         displayName: "GPT Terra",
-        resolve: "openrouter/openai/gpt-5.6-terra",
+        resolve: "openrouter/openai/gpt-6.1-terra",
         effort: ["none", "low", "medium", "high", "xhigh", "max"],
-        openRouterResolve: "openrouter/openai/gpt-5.6-terra",
+        openRouterResolve: "openrouter/openai/gpt-6.1-terra",
       },
       "gpt-luna": {
         displayName: "GPT Luna",
@@ -1232,10 +1384,12 @@ export const providers = {
         openRouterResolve: "openrouter/openai/gpt-5.4",
         fallback: "openrouter/gpt-sol",
       },
+      // OpenRouter dropped `openai/o4-mini` on 2026-10-28 (only `:batch` remains) — folds stored pins to Luna.
       "o4-mini": {
         displayName: "O4 Mini",
         resolve: "openrouter/openai/o4-mini",
         openRouterResolve: "openrouter/openai/o4-mini",
+        fallback: "openrouter/gpt-luna",
       },
       "gemini-pro": {
         displayName: "Gemini Pro",
@@ -1243,6 +1397,32 @@ export const providers = {
         effort: ["low", "medium", "high"],
         openRouterResolve: "openrouter/~google/gemini-pro-latest",
         // Inherit — see google/gemini-pro for rationale.
+        pinned: true,
+      },
+      // see google/gemini-carbon. pinned to the id: the `~google/gemini-pro-latest`
+      // pointer above tracks the default tier, not this one.
+      "gemini-carbon": {
+        displayName: "Gemini Carbon",
+        resolve: "openrouter/google/gemini-4-carbon",
+        effort: ["low", "medium", "high"],
+        openRouterResolve: "openrouter/google/gemini-4-carbon",
+        subagentModel: "gemini-pro",
+      },
+      // see google/gemini-hydrogen. pinned to the id: `~google/gemini-flash-latest`
+      // below still serves 3.8 flash.
+      "gemini-hydrogen": {
+        displayName: "Gemini Hydrogen",
+        resolve: "openrouter/google/gemini-4-hydrogen",
+        effort: ["low", "medium", "high", "xhigh"],
+        openRouterResolve: "openrouter/google/gemini-4-hydrogen",
+      },
+      // see google/gemini-neon. pinned to the id, as carbon is.
+      "gemini-neon": {
+        displayName: "Gemini Neon",
+        resolve: "openrouter/google/gemini-4-neon",
+        effort: ["low", "medium", "high", "xhigh"],
+        openRouterResolve: "openrouter/google/gemini-4-neon",
+        subagentModel: "gemini-pro",
       },
       "gemini-flash": {
         displayName: "Gemini Flash",
@@ -1252,6 +1432,7 @@ export const providers = {
         // mirrors exactly: claude-code hard-errors on an out-of-range `--effort`.
         effort: ["low", "medium", "high"],
         openRouterResolve: "openrouter/~google/gemini-flash-latest",
+        pinned: true,
       },
       grok: {
         displayName: "Grok",
@@ -1264,17 +1445,15 @@ export const providers = {
       "deepseek-pro": {
         displayName: "DeepSeek Pro",
         resolve: "openrouter/deepseek/deepseek-v4-pro-0813",
-        effort: ["low", "high", "max"],
+        effort: ["none", "low", "high", "max"],
         openRouterResolve: "openrouter/deepseek/deepseek-v4-pro-0813",
       },
-      // the V4.1 id, not the bare one — see `deepseek/deepseek-flash` for why
-      // OpenRouter's unversioned `deepseek-v4-flash` is the stale April preview
-      // and why the `~deepseek/*-latest` pointer is no longer the target.
+      // follows DeepSeek's current snapshot — see `deepseek/deepseek-flash`.
       "deepseek-flash": {
         displayName: "DeepSeek Flash",
-        resolve: "openrouter/deepseek/deepseek-v4.1-flash",
-        effort: ["low", "high", "max"],
-        openRouterResolve: "openrouter/deepseek/deepseek-v4.1-flash",
+        resolve: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+        effort: ["none", "low", "high", "max"],
+        openRouterResolve: "openrouter/deepseek/deepseek-v4.1-flash-1017",
       },
       // legacy alias — deepseek retires this on 2026-07-24; transparently
       // upgrade existing users to the v4 family via the fallback chain.
@@ -1291,20 +1470,30 @@ export const providers = {
       },
       "kimi-k3": {
         displayName: "Kimi K3",
-        resolve: "openrouter/moonshotai/kimi-k3",
-        effort: ["low", "high", "max"],
-        openRouterResolve: "openrouter/moonshotai/kimi-k3",
+        resolve: "openrouter/moonshotai/kimi-k3.1-pro",
+        effort: ["none", "low", "high", "max"],
+        openRouterResolve: "openrouter/moonshotai/kimi-k3.1-pro",
       },
       // slug pins the m2 line for DB stability; resolve tracks the current m2.7.
+      // stored picks moved to M3.1 Flash on 2026-10-30, a quarter of m2.7's
+      // price and newer: the family carries on there rather than on M2.
       "minimax-m2.5": {
         displayName: "MiniMax M2",
         resolve: "openrouter/minimax/minimax-m2.7",
         openRouterResolve: "openrouter/minimax/minimax-m2.7",
+        fallback: "openrouter/minimax-flash",
       },
       "minimax-m3": {
         displayName: "MiniMax M3",
         resolve: "openrouter/minimax/minimax-m3",
         openRouterResolve: "openrouter/minimax/minimax-m3",
+      },
+      // the cheap rung beside M3 (0.075/0.30, cache 0.0075, against M3's 0.30/1.20).
+      "minimax-flash": {
+        displayName: "MiniMax Flash",
+        resolve: "openrouter/minimax/minimax-m3.1-flash",
+        effort: ["low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/minimax/minimax-m3.1-flash",
       },
       // OpenRouter gates Meta models on an ACCOUNT-level 18+ confirmation
       // (openrouter.ai/settings/preferences). Pullfrog's account has it, so the
@@ -1315,6 +1504,18 @@ export const providers = {
         resolve: "openrouter/meta/muse-spark-1.3",
         effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
         openRouterResolve: "openrouter/meta/muse-spark-1.3",
+      },
+      "muse-wonder": {
+        displayName: "Muse Wonder",
+        resolve: "openrouter/meta/muse-wonder",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/meta/muse-wonder",
+      },
+      "muse-ember": {
+        displayName: "Muse Ember",
+        resolve: "openrouter/meta/muse-ember",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        openRouterResolve: "openrouter/meta/muse-ember",
       },
       "muse-spark-contributor": {
         displayName: "Muse Spark Contributor",
@@ -1365,20 +1566,20 @@ export const providers = {
       },
       "gpt-sol": {
         displayName: "GPT Sol",
-        resolve: "vercel/openai/gpt-6.1-sol",
+        resolve: "vercel/openai/gpt-6.2-sol",
         effort: ["low", "medium", "high", "xhigh", "max"],
         subagentModel: "gpt-terra",
       },
       "gpt-astra": {
         displayName: "GPT Astra",
-        resolve: "vercel/openai/gpt-6-astra",
+        resolve: "vercel/openai/gpt-6.2-astra",
         effort: ["low", "medium", "high", "xhigh", "max"],
         subagentModel: "gpt-sol",
       },
       "gpt-terra": {
         displayName: "GPT Terra",
-        resolve: "vercel/openai/gpt-5.6-terra",
-        effort: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        resolve: "vercel/openai/gpt-6.1-terra",
+        effort: ["none", "low", "medium", "high", "xhigh", "max"],
       },
       "gpt-luna": {
         displayName: "GPT Luna",
@@ -1387,8 +1588,25 @@ export const providers = {
       },
       "gemini-pro": {
         displayName: "Gemini Pro",
-        resolve: "vercel/google/gemini-3.1-pro-preview",
-        effort: ["low", "high"],
+        resolve: "vercel/google/gemini-4-argon",
+        effort: ["low", "medium", "high"],
+      },
+      "gemini-carbon": {
+        displayName: "Gemini Carbon",
+        resolve: "vercel/google/gemini-4-carbon",
+        effort: ["low", "medium", "high"],
+        subagentModel: "gemini-pro",
+      },
+      "gemini-hydrogen": {
+        displayName: "Gemini Hydrogen",
+        resolve: "vercel/google/gemini-4-hydrogen",
+        effort: ["low", "medium", "high", "xhigh"],
+      },
+      "gemini-neon": {
+        displayName: "Gemini Neon",
+        resolve: "vercel/google/gemini-4-neon",
+        effort: ["low", "medium", "high", "xhigh"],
+        subagentModel: "gemini-pro",
       },
       "gemini-flash": {
         displayName: "Gemini Flash",
@@ -1405,7 +1623,7 @@ export const providers = {
       // this entry sat on the preview until V4.1.
       "deepseek-flash": {
         displayName: "DeepSeek Flash",
-        resolve: "vercel/deepseek/deepseek-v4.1-flash",
+        resolve: "vercel/deepseek/deepseek-v4.1-flash-1017",
         effort: ["none", "low", "high", "max"],
       },
       glm: {
@@ -1415,13 +1633,23 @@ export const providers = {
       },
       "kimi-k3": {
         displayName: "Kimi K3",
-        resolve: "vercel/moonshotai/kimi-k3",
-        effort: ["none", "low", "high", "max"],
+        resolve: "vercel/moonshotai/kimi-k3.1-pro",
+        effort: ["low", "high", "max"],
       },
       "muse-spark": {
         displayName: "Muse Spark",
         resolve: "vercel/meta/muse-spark-1.3",
-        effort: ["minimal", "low", "medium", "high", "xhigh"],
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+      },
+      "muse-wonder": {
+        displayName: "Muse Wonder",
+        resolve: "vercel/meta/muse-wonder-1.0",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+      },
+      "muse-ember": {
+        displayName: "Muse Ember",
+        resolve: "vercel/meta/muse-ember",
+        effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
       },
       "mistral-large": {
         displayName: "Mistral Large",
@@ -1432,7 +1660,10 @@ export const providers = {
   }),
 } satisfies Record<string, ProviderConfig>;
 
-export type ModelProvider = keyof typeof providers;
+/** the registry every lookup below reads: this file's copy, until `installProviders` swaps in the server's. */
+export let providers: Record<string, ProviderConfig> = bundledProviders;
+
+export type ModelProvider = keyof typeof bundledProviders;
 
 // ── slug parsing ───────────────────────────────────────────────────────────────
 
@@ -1465,9 +1696,33 @@ export function modelIdLabel(specifier: string): string {
   return specifier.slice(specifier.lastIndexOf("/") + 1).replace(/^~/, "");
 }
 
+/**
+ * A provider by its slug prefix, or by the prefix its models resolve under: the action passes
+ * resolved specifiers, and Kimi Code's (`kimi-code-plan-cn/…`) differ from its slugs
+ * (`kimi-for-coding/…`). Without the second lookup every Kimi model read as needing no key.
+ */
+function getProviderKey(prefix: string): string | undefined {
+  const all: Record<string, ProviderConfig> = providers;
+  if (all[prefix]) return prefix;
+  return Object.entries(all).find((entry) =>
+    Object.values(entry[1].models).some((model) => model.resolve.startsWith(`${prefix}/`))
+  )?.[0];
+}
+
+function getProviderConfig(prefix: string): ProviderConfig | undefined {
+  const key = getProviderKey(prefix);
+  const all: Record<string, ProviderConfig> = providers;
+  return key ? all[key] : undefined;
+}
+
+/** the registry provider a slug or a resolved specifier belongs to: `kimi-code-plan-cn/k3` → `kimi-for-coding`. */
+export function getModelProviderKey(specifier: string): string | undefined {
+  return getProviderKey(getModelProvider(specifier));
+}
+
 export function getModelEnvVars(slug: string): string[] {
   const parsed = parseModel(slug);
-  const providerConfig = (providers as Record<string, ProviderConfig>)[parsed.provider];
+  const providerConfig = getProviderConfig(parsed.provider);
   if (!providerConfig) {
     return [];
   }
@@ -1486,7 +1741,7 @@ export function getModelEnvVars(slug: string): string[] {
  * see `provider.managedCredentials` and wiki/codex-auth.md. */
 export function getModelManagedCredentials(slug: string): string[] {
   const parsed = parseModel(slug);
-  const providerConfig = (providers as Record<string, ProviderConfig>)[parsed.provider];
+  const providerConfig = getProviderConfig(parsed.provider);
   return providerConfig?.managedCredentials?.slice() ?? [];
 }
 
@@ -1542,6 +1797,10 @@ export function modelHasStoredAuth(params: { model: string; secretNames: string[
     ...getModelEnvVars(slug),
     ...getModelManagedCredentials(slug),
     ...(HARNESS_ONLY_CREDENTIALS[getModelProvider(slug)] ?? []),
+    ...(KEYLESS_AUTH_ENV[getModelProvider(slug)]?.required ?? []),
+    // the default endpoint's vars above still count: a runner holding no such set runs the
+    // slug as a raw model id on it
+    ...openAICompatibleSetEnvVars(slug),
   ];
   return authVars.some((v) => params.secretNames.includes(v));
 }
@@ -1579,9 +1838,9 @@ export function resolvePickModel(params: {
 
 // ── derived flat list ──────────────────────────────────────────────────────────
 
-export const modelAliases: ModelAlias[] = Object.entries(providers).flatMap(
-  ([providerKey, config]) =>
-    Object.entries(config.models).map(([modelId, def]) => ({
+function flattenAliases(source: Record<string, ProviderConfig>): ModelAlias[] {
+  return Object.entries(source).flatMap(([providerKey, config]) =>
+    Object.entries(config.models).map(([modelId, def]: [string, ModelDef]) => ({
       slug: `${providerKey}/${modelId}`,
       provider: providerKey,
       displayName: def.displayName,
@@ -1600,7 +1859,10 @@ export const modelAliases: ModelAlias[] = Object.entries(providers).flatMap(
       openRouterEffort: def.openRouterEffort,
       hidden: def.hidden ?? false,
     }))
-);
+  );
+}
+
+export let modelAliases: ModelAlias[] = flattenAliases(providers);
 
 // ── auto tiers ───────────────────────────────────────────────────────────────
 
@@ -1716,12 +1978,7 @@ const PROVIDER_LADDERS: Record<string, Ladder> = {
     standard: "xai/grok",
     deep: "xai/grok",
   },
-  moonshotai: {
-    minimal: "moonshotai/kimi-k2",
-    light: "moonshotai/kimi-k2",
-    standard: "moonshotai/kimi-k3",
-    deep: "moonshotai/kimi-k3",
-  },
+  // no moonshotai ladder since 2026-11-26: with K2 retired its direct API serves only K3, one model.
   openrouter: {
     minimal: "openrouter/deepseek-flash",
     light: "openrouter/gpt-luna",
@@ -1750,6 +2007,18 @@ export const ROUTER_LADDER: Ladder = {
 };
 
 /**
+ * an OpenAI-compatible endpoint on Smart: it serves models nothing catalogs, so
+ * every tier runs the endpoint's own model and the guidance names any others by
+ * ID (`smartModels`). outside `PROVIDER_LADDERS`, whose check wants two models.
+ */
+const CUSTOM_LADDER: Ladder = {
+  minimal: "openai-compatible/byok",
+  light: "openai-compatible/byok",
+  standard: "openai-compatible/byok",
+  deep: "openai-compatible/byok",
+};
+
+/**
  * the `repo.model` sentinel that turns the router on: `auto/<provider>` runs
  * each piece of work on that provider's ladder, `auto/router` on the Pullfrog
  * Router's. distinct from the two managed tiers above, which each name ONE
@@ -1763,7 +2032,23 @@ const AUTO_PREFIX = "auto/";
 export function autoLadder(slug: string | null | undefined): Ladder | undefined {
   if (!slug || !slug.startsWith(AUTO_PREFIX) || isAutoTier(slug)) return undefined;
   const target = slug.slice(AUTO_PREFIX.length);
-  return target === "router" ? ROUTER_LADDER : PROVIDER_LADDERS[target];
+  if (target === "router") return ROUTER_LADDER;
+  return target === OPENAI_COMPATIBLE_PROVIDER ? CUSTOM_LADDER : PROVIDER_LADDERS[target];
+}
+
+/**
+ * the models a Smart sentinel's guidance can name: every current model of its
+ * provider, and of OpenRouter on the Router. none on an OpenAI-compatible
+ * endpoint, whose guidance names the model IDs the endpoint serves.
+ */
+export function smartModels(slug: string | null | undefined): ModelAlias[] {
+  if (!slug || !isAutoRouted(slug)) return [];
+  const target = slug.slice(AUTO_PREFIX.length);
+  const provider = target === "router" ? "openrouter" : target;
+  if (provider === OPENAI_COMPATIBLE_PROVIDER) return [];
+  return modelAliases.filter(
+    (alias) => alias.provider === provider && !alias.fallback && !alias.hidden
+  );
 }
 
 export function isAutoRouted(slug: string | null | undefined): boolean {
@@ -1779,10 +2064,8 @@ export function autoRoutedSlug(provider: string): string {
   return `${AUTO_PREFIX}${provider}`;
 }
 
-/** the providers a BYOK repo can put on Auto — exactly the ones with a ladder */
-export const ROUTED_PROVIDERS: readonly { key: string; displayName: string }[] = Object.keys(
-  PROVIDER_LADDERS
-).map((key) => ({ key, displayName: providers[key as keyof typeof providers].displayName }));
+/** the providers a BYOK repo can put on Auto: the ones with a ladder, and an OpenAI-compatible endpoint */
+export let ROUTED_PROVIDERS: readonly { key: string; displayName: string }[];
 
 /**
  * a ladder's distinct models in ascending order, each with the tiers it
@@ -1920,24 +2203,32 @@ export function resolveModelRung(params: {
  * model is given a `fallback` (e.g. to ride out a temporary outage) the OSS/Router
  * default follows the substitute instead of pinning the unavailable model.
  */
-const defaultProxyAlias = resolveDisplayAlias(AUTO_EFFICIENT);
-if (!defaultProxyAlias?.openRouterResolve) {
-  throw new Error(`DEFAULT_PROXY_MODEL: ${AUTO_EFFICIENT} has no openRouterResolve`);
-}
-export const DEFAULT_PROXY_MODEL = defaultProxyAlias.openRouterResolve;
-const defaultProxyDisplayName = defaultProxyAlias.displayName;
+export let DEFAULT_PROXY_MODEL: string;
+let defaultProxyDisplayName: string;
+
+/**
+ * what a Pullfrog-funded trial run falls back to. apart from `DEFAULT_PROXY_MODEL` because the
+ * trial is capped at `TRIAL_FUNDED_USD_LIMIT` per account, so first-impression quality outranks price.
+ * see wiki/trial-model-fallback.md.
+ */
+export let TRIAL_PROXY_MODEL: string;
+export let TRIAL_PROXY_DISPLAY_NAME: string;
+/** lifetime cap, in USD, on the model usage Pullfrog funds for an account's trial runs. */
+export const TRIAL_FUNDED_USD_LIMIT = 10;
 
 // every router ladder rung must be a live alias, for the same reason the proxy default is checked —
 // and the rungs must reach two models, or the ladder routes nothing (a cheap rung whose alias
 // falls back to the top rung passed the first check while every tier ran the same model)
-for (const [name, ladder] of Object.entries({ ...PROVIDER_LADDERS, router: ROUTER_LADDER })) {
-  const terminal = new Set<string>();
-  for (const slug of Object.values(ladder)) {
-    const alias = resolveDisplayAlias(slug);
-    if (!alias) throw new Error(`${name} ladder names unknown alias ${slug}`);
-    terminal.add(alias.slug);
+function checkLadders(): void {
+  for (const [name, ladder] of Object.entries({ ...PROVIDER_LADDERS, router: ROUTER_LADDER })) {
+    const terminal = new Set<string>();
+    for (const slug of Object.values(ladder)) {
+      const alias = resolveDisplayAlias(slug);
+      if (!alias) throw new Error(`${name} ladder names unknown alias ${slug}`);
+      terminal.add(alias.slug);
+    }
+    if (terminal.size < 2) throw new Error(`${name} ladder runs every tier on ${[...terminal][0]}`);
   }
-  if (terminal.size < 2) throw new Error(`${name} ladder runs every tier on ${[...terminal][0]}`);
 }
 
 // ── OSS allowlist ──────────────────────────────────────────────────────────────
@@ -1975,22 +2266,23 @@ for (const [name, ladder] of Object.entries({ ...PROVIDER_LADDERS, router: ROUTE
 // but the sentences AROUND them are hand-written, so re-read all four:
 //   - `app/for-oss/page.tsx` (derived) — the pitch + the OG/meta blurb.
 //   - `emails/ossAccepted.ts` (derived) — what an accepted maintainer holds us to.
-//   - `docs/models.mdx` (hand-written) — the "Pullfrog for OSS" table.
+//   - `docs/content/docs/models.mdx` (hand-written) — the "Pullfrog for OSS" table.
 //   - `app/blog/ModelUsageSection.tsx` (hand-written) — the pricing-post aside.
 // the two derived ones are derived because #1190 updated the other two and
 // missed these, leaving the application page selling one model the program had
 // stopped defaulting to, for two allowlist edits running.
 // ordered by Artificial Analysis Intelligence Index, highest first (2026-10-06:
-// Muse Spark 1.3 48, DeepSeek V4.1 Flash 39, GPT-6 Luna 38, MiniMax below
-// M3's 29), so every surface that lists the menu reads best-first.
+// Muse Spark 1.3 48, DeepSeek V4.1 Flash 39, GPT-6 Luna 38; 2026-10-30:
+// MiniMax M3.1 Flash 42), so every surface that lists the menu reads best-first.
 export const OSS_MODEL_ALLOWLIST: readonly string[] = [
   // opt-in: 0.86x the old default on the measured mix, and Meta trains on the
   // traffic — fine for public code on headless runs, the human decided
   // 2026-09-11. unmeasured on a real run; not the default until it is.
   "meta/muse-spark-contributor",
+  // replaced MiniMax M2 (M2.7, 3-4x the default) on 2026-10-30; no OSS repo held M2.
+  "openrouter/minimax-flash",
   "deepseek/deepseek-flash",
   "openai/gpt-luna",
-  "openrouter/minimax-m2.5",
 ];
 
 /** the pick the console badges. DERIVED from the efficient tier rather than
@@ -2014,13 +2306,55 @@ export function ossFundedModelNames(): string[] {
  * the slug is what makes `openrouter/deepseek-flash` and `deepseek/deepseek-flash`
  * the same funded model — both spellings are stored in the wild.
  */
-const ossAllowedTargets = new Set(
-  OSS_MODEL_ALLOWLIST.map((slug) => {
+let ossAllowedTargets: Set<string>;
+
+/** rebuilds everything read off `providers` at load, throwing where a registry would break a run */
+function deriveFromProviders(): void {
+  const efficient = resolveDisplayAlias(AUTO_EFFICIENT);
+  if (!efficient?.openRouterResolve) {
+    throw new Error(`DEFAULT_PROXY_MODEL: ${AUTO_EFFICIENT} has no openRouterResolve`);
+  }
+  const trial = resolveDisplayAlias("openai/gpt-luna");
+  if (!trial?.openRouterResolve) {
+    throw new Error("TRIAL_PROXY_MODEL: openai/gpt-luna has no openRouterResolve");
+  }
+  checkLadders();
+  const allowed = OSS_MODEL_ALLOWLIST.map((slug) => {
     const target = resolveOpenRouterModel(slug);
     if (!target) throw new Error(`OSS_MODEL_ALLOWLIST: ${slug} has no openRouterResolve`);
     return target;
-  })
-);
+  });
+  DEFAULT_PROXY_MODEL = efficient.openRouterResolve;
+  defaultProxyDisplayName = efficient.displayName;
+  TRIAL_PROXY_MODEL = trial.openRouterResolve;
+  TRIAL_PROXY_DISPLAY_NAME = trial.displayName;
+  ossAllowedTargets = new Set(allowed);
+  // a literal: `OPENAI_COMPATIBLE_PROVIDER` is declared below this call
+  ROUTED_PROVIDERS = [...Object.keys(PROVIDER_LADDERS), "openai-compatible"].map((key) => ({
+    key,
+    displayName: providers[key]?.displayName ?? key,
+  }));
+}
+deriveFromProviders();
+
+/**
+ * Swaps in the server's copy of `providers`, so a merged registry change reaches runs at deploy
+ * rather than at the next release. A copy this build can't derive from (an alias its proxy
+ * defaults, ladders or OSS allowlist need is gone) is refused, and the bundled one stays.
+ */
+export function installProviders(next: Record<string, ProviderConfig>): void {
+  const previous = providers;
+  try {
+    providers = next;
+    modelAliases = flattenAliases(next);
+    deriveFromProviders();
+  } catch (error) {
+    providers = previous;
+    modelAliases = flattenAliases(previous);
+    deriveFromProviders();
+    throw error;
+  }
+}
 
 /**
  * whether an OSS repo's stored pick is one the program funds. resolves through
@@ -2105,6 +2439,82 @@ export const OPENAI_COMPATIBLE_CONTEXT_ENV = "OPENAI_COMPATIBLE_CONTEXT";
  */
 export const OPENAI_COMPATIBLE_MAX_OUTPUT_ENV = "OPENAI_COMPATIBLE_MAX_OUTPUT";
 
+/**
+ * a NAMED OpenAI-compatible endpoint: the slug `openai-compatible/<name>` runs on the five
+ * `OPENAI_COMPATIBLE_<NAME>_*` values, so one account holds several endpoints and each repo,
+ * trigger or `--model=` picks one. `byok` stays the unnamed default on the bare names. 32 is
+ * what keeps `OPENAI_COMPATIBLE_<NAME>_MAX_OUTPUT` under the 64-character secret-name cap.
+ */
+export function isOpenAICompatibleSetName(name: string): boolean {
+  return name !== "byok" && name.length <= 32 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
+}
+
+/**
+ * the set a slug names, by shape alone. `openai-compatible/<x>` is also a raw specifier (model
+ * `x` on the default endpoint), so a runner treats it as a set only when it holds that set's values.
+ */
+export function openAICompatibleSetName(slug: string): string | undefined {
+  const prefix = `${OPENAI_COMPATIBLE_PROVIDER}/`;
+  if (!slug.startsWith(prefix)) return undefined;
+  const name = slug.slice(prefix.length);
+  return isOpenAICompatibleSetName(name) ? name : undefined;
+}
+
+export const OPENAI_COMPATIBLE_FIELDS = [
+  "baseUrl",
+  "apiKey",
+  "model",
+  "context",
+  "maxOutput",
+  "headers",
+  "imageInput",
+] as const;
+
+/** the env var names one endpoint is configured by: a named set's, or the default's. */
+export function openAICompatibleEnv(
+  name?: string
+): Record<(typeof OPENAI_COMPATIBLE_FIELDS)[number], string> {
+  const prefix = `OPENAI_COMPATIBLE_${name ? `${name.toUpperCase().replaceAll("-", "_")}_` : ""}`;
+  return {
+    baseUrl: `${prefix}BASE_URL`,
+    apiKey: `${prefix}API_KEY`,
+    model: `${prefix}MODEL`,
+    context: `${prefix}CONTEXT`,
+    maxOutput: `${prefix}MAX_OUTPUT`,
+    headers: `${prefix}HEADERS`,
+    imageInput: `${prefix}IMAGE_INPUT`,
+  };
+}
+
+/** a named set's credential vars, its counterpart of the provider's `envVars`; `[]` for any other slug. */
+function openAICompatibleSetEnvVars(slug: string): string[] {
+  const set = openAICompatibleSetName(slug);
+  if (!set) return [];
+  const env = openAICompatibleEnv(set);
+  return [env.baseUrl, env.apiKey, env.model];
+}
+
+/** the set a variable belongs to: `OPENAI_COMPATIBLE_VLLM_A_API_KEY` → `vllm-a`. */
+export function openAICompatibleSetOf(envName: string): string | undefined {
+  const match =
+    /^OPENAI_COMPATIBLE_([A-Z0-9]+(?:_[A-Z0-9]+)*)_(?:BASE_URL|API_KEY|MODEL|CONTEXT|MAX_OUTPUT|HEADERS|IMAGE_INPUT)$/.exec(
+      envName
+    );
+  const name = match?.[1]?.toLowerCase().replaceAll("_", "-");
+  return name && isOpenAICompatibleSetName(name) ? name : undefined;
+}
+
+/** the named endpoints `names` (stored secret or env var names) hold any value of. */
+export function openAICompatibleSets(names: string[]): string[] {
+  return [...new Set(names.flatMap((name) => openAICompatibleSetOf(name) ?? []))].sort();
+}
+
+/** a named endpoint as a picker entry: the default endpoint's routing alias under its own slug. */
+export function openAICompatibleSetAlias(set: string): ModelAlias | undefined {
+  const byok = resolveDisplayAlias(`${OPENAI_COMPATIBLE_PROVIDER}/byok`);
+  return byok && { ...byok, slug: `${OPENAI_COMPATIBLE_PROVIDER}/${set}`, displayName: set };
+}
+
 // ── provider gateways ──────────────────────────────────────────────────────────
 
 /**
@@ -2124,21 +2534,106 @@ export const OPENAI_COMPATIBLE_MAX_OUTPUT_ENV = "OPENAI_COMPATIBLE_MAX_OUTPUT";
  * Adding a provider that ALREADY has a block in `buildSecurityConfig` needs a
  * merge, not an entry here: that spread replaces the whole key, so listing
  * `openrouter` would silently drop `kimiOpenRouterProviderOverrides()`.
+ *
+ * Keyed by registry provider, each value is the prefix of the provider's API-key
+ * variable: `<prefix>_BASE_URL` and `<prefix>_CUSTOM_HEADERS`.
  */
-export const PROVIDER_GATEWAY_URL_ENV: Record<string, string> = {
-  anthropic: "ANTHROPIC_BASE_URL",
-  openai: "OPENAI_BASE_URL",
+const PROVIDER_GATEWAY_ENV_PREFIX: Record<string, string> = {
+  anthropic: "ANTHROPIC",
+  openai: "OPENAI",
+  google: "GEMINI",
+  xai: "XAI",
+  deepseek: "DEEPSEEK",
+  moonshotai: "MOONSHOT",
+  "kimi-for-coding": "KIMI",
+  meta: "META_MODEL",
 };
+
+function gatewayEnv(suffix: string): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(PROVIDER_GATEWAY_ENV_PREFIX).map((entry) => [entry[0], `${entry[1]}${suffix}`])
+  );
+}
+
+export const PROVIDER_GATEWAY_URL_ENV = gatewayEnv("_BASE_URL");
+
+/**
+ * The extra request headers a re-pointed provider sends its gateway, scoped per endpoint like its
+ * URL. A single variable for every provider would hand a gateway's credential to whichever provider
+ * a run falls back to. `ANTHROPIC_CUSTOM_HEADERS` is Claude Code's own name, read natively there.
+ */
+export const PROVIDER_GATEWAY_HEADERS_ENV = gatewayEnv("_CUSTOM_HEADERS");
 
 /** the customer gateway a model's provider is re-pointed at, if any. */
 export function getProviderGatewayUrl(specifier: string | undefined): string | undefined {
-  const slashIndex = specifier?.indexOf("/") ?? -1;
-  if (!specifier || slashIndex <= 0) return undefined;
-  const envVar = PROVIDER_GATEWAY_URL_ENV[specifier.slice(0, slashIndex)];
+  const provider = specifier?.includes("/") ? getModelProviderKey(specifier) : undefined;
+  const envVar = provider && PROVIDER_GATEWAY_URL_ENV[provider];
   if (!envVar) return undefined;
   // a trailing slash doubles up against the path opencode joins onto it
   return process.env[envVar]?.trim().replace(/\/$/, "") || undefined;
 }
+
+/** a credential a gateway can be sent, which the vendor's own host therefore cannot vouch for. */
+export function isGatewayCredential(envVar: string): boolean {
+  const all: Record<string, ProviderConfig> = providers;
+  return Object.keys(PROVIDER_GATEWAY_URL_ENV).some((key) => all[key]?.envVars.includes(envVar));
+}
+
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** what every harness sends: `fetch` throws on a control character, and Codex drops a header past visible ASCII. */
+const HEADER_VALUE = /^[\t\x20-\x7e]*$/;
+
+/**
+ * `Name: Value` per line, the format Claude Code reads `ANTHROPIC_CUSTOM_HEADERS` in. `badLine` is
+ * the first line that is neither blank nor a header, by number because its text may be a credential.
+ */
+export function parseCustomHeaders(raw: string): {
+  headers: Record<string, string>;
+  badLine: number | undefined;
+} {
+  const headers: Record<string, string> = {};
+  for (const [index, line] of raw.split("\n").entries()) {
+    if (!line.trim()) continue;
+    const colon = line.indexOf(":");
+    const name = line.slice(0, colon).trim();
+    const value = line.slice(colon + 1).trim();
+    if (colon < 0 || !HEADER_NAME.test(name) || !HEADER_VALUE.test(value)) {
+      return { headers: {}, badLine: index + 1 };
+    }
+    headers[name] = value;
+  }
+  return { headers, badLine: undefined };
+}
+
+// ── keyless auth ───────────────────────────────────────────────────────────────
+
+/**
+ * The IDs a provider's keyless (workload identity federation) exchange takes,
+ * under the provider's own variable names. They are identifiers, not secrets:
+ * the credential is the run's GitHub OIDC token. Stored like any secret, and a
+ * provider is keyless once every `required` name is set. `audience` is what the
+ * GitHub token is minted for, which the provider's rule must match; OpenAI's
+ * can be overridden with `OPENAI_WIF_AUDIENCE`. See wiki/keyless-auth.md.
+ */
+export const KEYLESS_AUTH_ENV: Record<
+  string,
+  { required: string[]; optional: string[]; audience: string }
+> = {
+  anthropic: {
+    required: [
+      "ANTHROPIC_FEDERATION_RULE_ID",
+      "ANTHROPIC_ORGANIZATION_ID",
+      "ANTHROPIC_SERVICE_ACCOUNT_ID",
+    ],
+    optional: ["ANTHROPIC_WORKSPACE_ID"],
+    audience: "https://api.anthropic.com",
+  },
+  openai: {
+    required: ["OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_SERVICE_ACCOUNT_ID"],
+    optional: ["OPENAI_WIF_AUDIENCE"],
+    audience: "https://api.openai.com/v1",
+  },
+};
 
 /**
  * the Bedrock model ID passed to claude-code or opencode is whatever the

@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import * as yes from "yes";
 import type { PushPermission, ShellPermission } from "../external.ts";
-import type { RouterTier } from "../models.ts";
+import type { ProviderConfig, RouterTier } from "../models.ts";
 import { apiFetch } from "./apiFetch.ts";
 import type { CommercialRefusal } from "./billingErrors.ts";
+import { log } from "./cli.ts";
 import type { RepoContext } from "./github.ts";
 import type { CredentialAccess } from "./subscriptionCredentials.ts";
 
@@ -54,12 +56,17 @@ export interface RepoSettings {
   // the `isAutonomousMaintenanceEnabled()` kill switch), so the runtime treats it
   // as the final "may auto-merge" verdict. see autoMergeAfterApprove.
   autoMergeEnabled: boolean;
-  // opt-in for the EXPERIMENTAL codex harness, already ANDed server-side with
-  // the `isCodexAgentEnabled()` kill switch — so the runtime treats it as the
-  // final "may route to codex" verdict. see resolveAgent + wiki/codex-agent.md.
-  codexAgent: boolean;
+  // the account's codex-harness toggle, already ANDed server-side with the
+  // `isCodexAgentEnabled()` kill switch. runners up to 0.1.141 read the old
+  // `codexAgent` key, so they never see the default-on verdict. see wiki/codex-agent.md.
+  codexHarness: boolean;
   signedCommits: boolean;
   repoIntelligence: boolean;
+  // the App's bot user, `<slug>[bot]` and its numeric id: the git author for
+  // commits and the login the review prompt uses to recognize its own threads.
+  // a customer-registered App has its own; see wiki/self-hosting.md.
+  botLogin: string;
+  botUserId: string;
   // false suppresses the "Leaping into action..." comment (server-side, before
   // dispatch) and the live task-list updates. see mcp/comment.ts reportProgress.
   progressComments: boolean;
@@ -78,7 +85,6 @@ export interface RepoSettings {
   // across runs (org-level analogue of `learnings`).
   xrepoBrief: string | null;
   xrepoLearnings: string | null;
-  xrepoLearningsHeadings: LearningsHeading[];
 }
 
 /**
@@ -126,6 +132,17 @@ export interface RunContext {
    * run — the runner may mint a subsidized efficient-tier key if, and only if,
    * its own key search comes up dry. see the run-context route. */
   trialFallback?: boolean | undefined;
+  /** the trial account's remaining funded credits, in USD, when it is inside its
+   * trial at all. zero or below means the credits are used up. */
+  trialCreditsLeftUsd?: number | undefined;
+  /** the deployed server's alias registry, which replaces the one bundled into this build. */
+  modelRegistry?: ModelRegistry | undefined;
+}
+
+export interface ModelRegistry {
+  providers: Record<string, ProviderConfig>;
+  /** the harness CLIs the server's registry was written against. see `getHarnessPins`. */
+  harnessPins: Record<string, string>;
 }
 
 const defaultSettings: RepoSettings = {
@@ -141,9 +158,11 @@ const defaultSettings: RepoSettings = {
   prApproveEnabled: false,
   reviewDrafts: false,
   autoMergeEnabled: false,
-  codexAgent: false,
+  codexHarness: false,
   signedCommits: false,
   repoIntelligence: false,
+  botLogin: "pullfrog[bot]",
+  botUserId: "226033991",
   progressComments: true,
   statusChecks: true,
   approvalCheck: false,
@@ -153,7 +172,6 @@ const defaultSettings: RepoSettings = {
   envAllowlist: null,
   xrepoBrief: null,
   xrepoLearnings: null,
-  xrepoLearningsHeadings: [],
 };
 
 const defaultRunContext: RunContext = {
@@ -193,11 +211,10 @@ export async function fetchRunContext(params: {
   /** `payload.routing.tier` — the model router's tier, which run-context
    * applies to the Router proxy mint the same way it applies `runType`. */
   routedTier?: RouterTier | undefined;
+  /** `payload.routing.model` — the model the router picked, which the maintainers'
+   * guidance may name off the tier's ladder rung. */
+  routedModel?: string | undefined;
 }): Promise<RunContext> {
-  const timeoutMs = 30000;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${params.token}`,
@@ -211,14 +228,22 @@ export async function fetchRunContext(params: {
     if (params.runType) query.set("type", params.runType);
     if (params.plainPrompt) query.set("prompt", "plain");
     if (params.routedTier) query.set("tier", params.routedTier);
+    if (params.routedModel) query.set("model", params.routedModel);
     const search = query.toString();
-    const response = await apiFetch({
-      path: `/api/repo/${params.repoContext.owner}/${params.repoContext.name}/run-context${search ? `?${search}` : ""}`,
-      headers,
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
+    // retried only when we never got an answer; the start record is keyed by START_KEY, so a repeat
+    // adds no row (wiki/run-correlation.md). a slow-egress runner answers inside 30s most of the time (#1637).
+    const response = await yes.query({
+      run: async (path: string, ctx: yes.Context) => {
+        const answer = await apiFetch({ path, headers, signal: ctx.signal });
+        if (answer.status >= 500) throw new Error(`run-context answered ${answer.status}`);
+        return answer;
+      },
+      name: "run-context",
+      timeout: 30_000,
+      retry: [1000, 3000],
+    })(
+      `/api/repo/${params.repoContext.owner}/${params.repoContext.name}/run-context${search ? `?${search}` : ""}`
+    );
 
     // commercial gate refusal (billing model v2): a 402 means the org's Pro
     // plan is paused/unpaid. Surface it so main.ts stops the run — every
@@ -235,8 +260,8 @@ export async function fetchRunContext(params: {
 
     if (!response.ok) {
       // 404 (repo not found / app not installed) and 403 (token rejected) are
-      // definitive; only 5xx leaves the secret state genuinely unknown.
-      return response.status >= 500 ? unknownSecretsRunContext : defaultRunContext;
+      // definitive; only 5xx leaves the secret state genuinely unknown, and those threw above.
+      return defaultRunContext;
     }
 
     const data = (await response.json()) as {
@@ -250,6 +275,8 @@ export async function fetchRunContext(params: {
       secretsUnavailable?: boolean;
       routerUnfunded?: boolean;
       trialFallback?: boolean;
+      trialCreditsLeftUsd?: number;
+      modelRegistry?: ModelRegistry;
     } | null;
 
     if (data === null) {
@@ -268,7 +295,6 @@ export async function fetchRunContext(params: {
         learningsHeadings: data.settings?.learningsHeadings ?? [],
         xrepoBrief: data.settings?.xrepoBrief ?? null,
         xrepoLearnings: data.settings?.xrepoLearnings ?? null,
-        xrepoLearningsHeadings: data.settings?.xrepoLearningsHeadings ?? [],
       },
       apiToken: data.apiToken,
       oss: data.oss ?? false,
@@ -279,11 +305,14 @@ export async function fetchRunContext(params: {
       secretsUnavailable: data.secretsUnavailable,
       routerUnfunded: data.routerUnfunded,
       trialFallback: data.trialFallback,
+      trialCreditsLeftUsd: data.trialCreditsLeftUsd,
+      modelRegistry: data.modelRegistry,
     };
-  } catch {
-    // network drop, abort at the 30s timeout, or an unparseable body — we never
+  } catch (error) {
+    // network drop, abort at the 30s timeout, a 5xx, or an unparseable body — we never
     // learned anything about this repo's stored secrets.
-    clearTimeout(timeoutId);
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+    log.warning(`» couldn't load run context: ${error}${cause ? ` (${cause})` : ""}`);
     return unknownSecretsRunContext;
   }
 }

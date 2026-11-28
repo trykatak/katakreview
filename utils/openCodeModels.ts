@@ -17,20 +17,28 @@
 //      decisions (validateAgentApiKey).
 //
 // The set difference (`authorized - baseline`) is the contribution of
-// Pullfrog-stored auth to this run — logged once for operator visibility
-// and reserved for a future server-side "OSS proxy opt-out" detection.
+// Pullfrog-stored auth to this run — logged once for operator visibility,
+// and the proof `autoSelectModel` needs before pinning a subscription's model.
 //
 // Memoized at module scope so the two consumers
 // (`validateAgentApiKey` + `autoSelectModel`) share one shell-out.
 
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import * as yes from "yes";
+import { opencodeGeneration } from "../agents/opencodeGeneration.ts";
 import { log } from "./cli.ts";
-import { getSubscriptionDataHome } from "./codexHome.ts";
+import { getSubscriptionDataHome, openCodeV2Credentials } from "./codexHome.ts";
 
 let baseline: Set<string> | undefined;
 let authorized: Set<string> | undefined;
+let byok = new Set<string>();
 let failure: string | undefined;
+let catalogFailure: string | undefined;
+
+const DEFAULT_MODELS_URL = "https://models.opencode.ai";
 
 // the CLI paints its errors; these get re-rendered into a PR comment where raw
 // SGR escapes read as literal `[91m` noise.
@@ -42,38 +50,161 @@ const ANSI_PATTERN = /\[[0-9;]*m/g;
  * are shared by every run on a self-hosted host, and so is opencode's SQLite db in them (#1475).
  */
 export function openCodeHomeEnv(tmpdir: string) {
+  const dataHome = getSubscriptionDataHome() ?? join(tmpdir, ".local", "share");
+  const catalog = modelsCatalogPath(tmpdir);
   return {
     HOME: tmpdir,
     XDG_CONFIG_HOME: join(tmpdir, ".config"),
-    XDG_DATA_HOME: getSubscriptionDataHome() ?? join(tmpdir, ".local", "share"),
+    XDG_DATA_HOME: dataHome,
     XDG_CACHE_HOME: join(tmpdir, ".cache"),
     XDG_STATE_HOME: join(tmpdir, ".local", "state"),
+    // named so it is never the runner user's own: locally the data home is their real one, and
+    // V2 keeps credentials in this db, which `syncOpenCodeCredentials` deletes and rebuilds.
+    OPENCODE_DB: join(dataHome, "opencode", "pullfrog.db"),
+    // the seeded catalog: V1 reads this path by default, V2 only through the variable. V2 then never
+    // swaps in a later download, so the variable is set only once the seed has written the file.
+    OPENCODE_MODELS_PATH:
+      process.env.OPENCODE_MODELS_PATH || (existsSync(catalog) ? catalog : undefined),
   };
 }
 
-function readModels(params: { cliPath: string; tmpdir: string }): Set<string> {
-  // spawnSync, not execFileSync: we want opencode's stderr as a value rather
-  // than a throw, and `stdio` keeps it out of the job log (execFileSync leaks
-  // it to the parent, so a config error printed once per capture).
-  const result = spawnSync(params.cliPath, ["models"], {
+/** where `seedModelsCatalog` writes: the cache file V1 reads first, named as V1 names it. */
+function modelsCatalogPath(tmpdir: string): string {
+  const source = process.env.OPENCODE_MODELS_URL || DEFAULT_MODELS_URL;
+  const name =
+    source === DEFAULT_MODELS_URL
+      ? "models.json"
+      : `models-${createHash("sha1").update(source).digest("hex")}.json`;
+  return join(tmpdir, ".cache", "opencode", name);
+}
+
+/**
+ * Make V2's credential store hold exactly the subscriptions installed into auth.json. V2 never reads
+ * auth.json once its database exists, and `auth import` skips a credential id it already holds, so
+ * the run's database is rebuilt: the credential pool can swap a chain between two captures. A no-op
+ * on V1, which reads auth.json itself. see wiki/opencode-v2.md.
+ *
+ * V2 refreshes an expiring token as soon as any process starts, and a capture exits with no way to
+ * hand back the chain it rotated, which the next rebuild would discard. So it never sees one expiring.
+ */
+export function syncOpenCodeCredentials(params: {
+  cliPath: string;
+  env: NodeJS.ProcessEnv & { OPENCODE_DB: string };
+  capture?: boolean;
+}): void {
+  if (opencodeGeneration() !== 2) return;
+  for (const suffix of ["", "-wal", "-shm"])
+    rmSync(`${params.env.OPENCODE_DB}${suffix}`, { force: true });
+  const credentials = openCodeV2Credentials().map((credential) =>
+    params.capture
+      ? { ...credential, value: { ...credential.value, expires: Date.now() + 3_600_000 } }
+      : credential
+  );
+  if (credentials.length === 0) return;
+  const result = spawnSync(params.cliPath, ["auth", "import", "--standalone"], {
     encoding: "utf-8",
     timeout: 30_000,
-    env: { ...process.env, ...openCodeHomeEnv(params.tmpdir) },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: params.env,
+    input: JSON.stringify(credentials),
+    stdio: ["pipe", "pipe", "pipe"],
   });
   if (result.status !== 0) {
-    // a timeout or spawn failure kills the child before it writes stderr, so
-    // `result.error` carries the only reason there is. without folding it in,
-    // `failure` stays undefined and the empty set reaches validateAgentApiKey
-    // as a bare "you have no key" verdict for what is really a runner problem.
-    const stderr = (result.stderr ?? "").replace(ANSI_PATTERN, "").trim();
-    failure = stderr || result.error?.message;
-    log.debug(`» \`opencode models\` failed (${result.status}): ${failure}`);
+    const reason = (result.stderr ?? "").replace(ANSI_PATTERN, "").trim() || result.error?.message;
+    log.warning(`» could not import subscription credentials into opencode: ${reason}`);
+  }
+}
+
+const fetchCatalog = yes.query({
+  run: async (url: string, ctx: yes.Context) => {
+    const response = await fetch(url, { signal: ctx.signal });
+    if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+    const text = await response.text();
+    // a proxy's HTML page would be deleted by opencode on read, leaving it on the snapshot anyway
+    JSON.parse(text);
+    return text;
+  },
+  name: "models catalog",
+  timeout: 10_000,
+  retry: [1000],
+});
+
+/**
+ * Downloads opencode's model catalog into the file it reads first (`packages/core/src/models-dev.ts`),
+ * before any opencode process starts. With that file missing, opencode serves the snapshot compiled
+ * into its binary and swaps in the live catalog only if a background download lands in time, so a
+ * model released after the build fails at session start whenever the download loses (#1520).
+ */
+export async function seedModelsCatalog(tmpdir: string): Promise<void> {
+  const source = process.env.OPENCODE_MODELS_URL || DEFAULT_MODELS_URL;
+  const result = await yes.try(fetchCatalog(`${source}/api.json`));
+  if (result instanceof Error) {
+    // undici's own message is a bare "fetch failed"; the cause names the DNS, TLS or socket error
+    catalogFailure =
+      result.cause instanceof Error ? `${result.message}: ${result.cause.message}` : result.message;
+    log.warning(
+      `» could not download opencode's model catalog (${catalogFailure}). opencode falls back to the snapshot built into it, which lacks models released since that build.`
+    );
+    return;
+  }
+  const file = modelsCatalogPath(tmpdir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, result);
+}
+
+/** Why `seedModelsCatalog` failed, leaving opencode on its build-time snapshot. */
+export function getModelsCatalogFailure(): string | undefined {
+  return catalogFailure;
+}
+
+class PluginsActivating extends Error {}
+
+/** each attempt is a whole new process that waits its own 5s, so far shorter than `requireGate`'s poll. */
+const MODELS_ACTIVATION_SCHEDULE = [1000, 3000];
+
+async function readModels(params: { cliPath: string; tmpdir: string }): Promise<Set<string>> {
+  const env = { ...process.env, ...openCodeHomeEnv(params.tmpdir) };
+  syncOpenCodeCredentials({ cliPath: params.cliPath, env, capture: true });
+  // without --standalone, V2 starts a detached `serve --service` daemon that outlives the command.
+  const args = opencodeGeneration() === 2 ? ["models", "--standalone"] : ["models"];
+  const stdout = await yes.try(
+    yes.query({
+      run: async () => {
+        // spawnSync, not execFileSync: we want opencode's stderr as a value rather
+        // than a throw, and `stdio` keeps it out of the job log (execFileSync leaks
+        // it to the parent, so a config error printed once per capture).
+        const result = spawnSync(params.cliPath, args, {
+          encoding: "utf-8",
+          timeout: 30_000,
+          // `models` exits mid plugin-dependency install, leaving its flock under XDG_STATE_HOME; shared
+          // with the server, that lock held `session.create` until it went stale at 60s (#1513).
+          env: { ...env, XDG_STATE_HOME: join(params.tmpdir, ".local", "state-introspection") },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        if (result.status === 0) return result.stdout;
+        // a timeout or spawn failure kills the child before it writes stderr, so
+        // `result.error` carries the only reason there is. without folding it in,
+        // `failure` stays undefined and the empty set reaches validateAgentApiKey
+        // as a bare "you have no key" verdict for what is really a runner problem.
+        const stderr = (result.stderr ?? "").replace(ANSI_PATTERN, "").trim();
+        const reason = stderr || result.error?.message;
+        log.debug(`» \`opencode models\` failed (${result.status}): ${reason}`);
+        // the same refusal `requireGate` retries on the server path; a config error stays fatal (#1658)
+        throw stderr.startsWith("ServiceUnavailableError")
+          ? new PluginsActivating(reason)
+          : new Error(reason);
+      },
+      name: "opencode models",
+      retry: (error, attempt) =>
+        error instanceof PluginsActivating ? yes.backoff(MODELS_ACTIVATION_SCHEDULE, attempt) : -1,
+    })()
+  );
+  if (stdout instanceof Error) {
+    failure = stdout.message;
     return new Set();
   }
   failure = undefined;
   return new Set(
-    result.stdout
+    stdout
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
@@ -94,24 +225,35 @@ export function getModelsFailure(): string | undefined {
 
 /** Snapshot the set of models OpenCode can serve from the current env, BEFORE
  * Pullfrog-stored credentials are merged in. Call once early in `main.ts`. */
-export function captureBaselineModels(params: { cliPath: string; tmpdir: string }): void {
-  baseline = readModels(params);
+export async function captureBaselineModels(params: {
+  cliPath: string;
+  tmpdir: string;
+}): Promise<void> {
+  baseline = await readModels(params);
   log.debug(`» opencode baseline: ${baseline.size} models`);
 }
 
 /** Snapshot the set of models OpenCode can serve AFTER dbSecrets +
  * Codex auth.json are in place. Logs the diff against the baseline as
  * `» BYOK auth enabled N model(s): …`. */
-export function captureAuthorizedModels(params: { cliPath: string; tmpdir: string }): void {
-  authorized = readModels(params);
+export async function captureAuthorizedModels(params: {
+  cliPath: string;
+  tmpdir: string;
+}): Promise<void> {
+  authorized = await readModels(params);
   const base = baseline;
   if (base) {
-    const diff = [...authorized].filter((m) => !base.has(m));
-    if (diff.length > 0) {
-      log.info(`» BYOK auth enabled ${diff.length} model(s): ${diff.join(", ")}`);
+    byok = new Set([...authorized].filter((m) => !base.has(m)));
+    if (byok.size > 0) {
+      log.info(`» BYOK auth enabled ${byok.size} model(s): ${[...byok].join(", ")}`);
     }
   }
   log.debug(`» opencode authorized: ${authorized.size} models`);
+}
+
+/** The models opencode lists only because of Pullfrog-stored auth. */
+export function getByokModels(): ReadonlySet<string> {
+  return byok;
 }
 
 /** A model whose credential the pool just probed. Added directly: a second
