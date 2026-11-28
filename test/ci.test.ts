@@ -7,6 +7,7 @@ import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { agents } from "../agents/index.ts";
+import packageJson from "../package.json" with { type: "json" };
 import type { WorkflowPermissions } from "../external.ts";
 import { AZURE_PROVIDER, OPENAI_COMPATIBLE_PROVIDER, providers } from "../models.ts";
 
@@ -34,6 +35,30 @@ type Workflow = {
 const actionWorkflow = parse(
   readFileSync(join(actionDir, ".github/workflows/test.katak.yml"), "utf-8")
 ) as Workflow;
+const releaseSteps = (
+  parse(readFileSync(join(actionDir, ".github/workflows/release.katak.yml"), "utf-8")) as Workflow
+).jobs.release.steps as { name?: string; run?: string; env?: Record<string, string> }[];
+const TAG_CHECK = "Check the tag is v<package.json version>";
+
+/** what a tag push gets from one release step: its exit code and what it printed */
+function runReleaseStep(name: string, tag: string): { code: number; output: string } {
+  const step = releaseSteps.find((candidate) => candidate.name === name);
+  if (!step?.run) throw new Error(`release.katak.yml has no run step named "${name}"`);
+  try {
+    return {
+      code: 0,
+      output: execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+        cwd: actionDir,
+        env: { ...process.env, ...step.env, TAG: tag },
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    };
+  } catch (error) {
+    const failure = error as { status?: number; stdout?: string; stderr?: string };
+    return { code: failure.status ?? 1, output: `${failure.stdout ?? ""}${failure.stderr ?? ""}` };
+  }
+}
 
 function getTestNamesFromDir(dir: string): string[] {
   const dirPath = join(__dirname, dir);
@@ -133,6 +158,24 @@ describe("ci workflow consistency", () => {
     it("fail-fast is enabled", () => {
       expect(actionJob.strategy?.["fail-fast"]).toBe(true);
     });
+  });
+});
+
+describe("release workflow", () => {
+  it("checks the tag against package.json before it creates the release", () => {
+    const check = releaseSteps.findIndex((step) => step.name === TAG_CHECK);
+    const create = releaseSteps.findIndex((step) => step.name === "Create GitHub release");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(create);
+  });
+
+  it("lets v<package.json version> through and refuses every other tag", () => {
+    expect(runReleaseStep(TAG_CHECK, `v${packageJson.version}`).code).toBe(0);
+    for (const tag of ["v9.9.9", `v${packageJson.version}.1`, "v1", packageJson.version]) {
+      const refused = runReleaseStep(TAG_CHECK, tag);
+      expect(refused.code, tag).toBeGreaterThan(0);
+      expect(refused.output, tag).toContain("::error::");
+    }
   });
 });
 
