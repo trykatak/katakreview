@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MIN_NODE_MAJOR } from "../commands/gha.ts";
 import { resolveCliLaunch } from "../runCli.ts";
 
 const actionDir = resolve(import.meta.dirname, "..");
+const BUNDLED_CLI_INPUT_ERROR = "one of 'prompt' or 'prompt_file' inputs is required";
 
-/** what `node entry.ts` printed, whatever it exited with: the bootstrap and the CLI both inherit the pipes */
 function bootstrapOutput(env: NodeJS.ProcessEnv): string {
   try {
     return execFileSync(process.execPath, ["entry.ts"], {
@@ -40,8 +41,6 @@ describe("resolveCliLaunch", () => {
   );
 });
 
-// katakreview is not published to npm, so a workflow that uses
-// trykatak/katakreview at any ref must get the bundled CLI, with no override set
 describe("the action bootstrap", () => {
   it.each([
     {
@@ -78,9 +77,8 @@ describe("the action bootstrap", () => {
       const output = bootstrapOutput(env);
 
       expect(output).not.toMatch(/npx|registry\.npmjs\.org/);
-      if (Number(process.versions.node.split(".")[0]) >= 24) {
-        // the bundled CLI stopped at its first input check: the run reached it
-        expect(output).toContain("one of 'prompt' or 'prompt_file' inputs is required");
+      if (Number(process.versions.node.split(".")[0]) >= MIN_NODE_MAJOR) {
+        expect(output).toContain(BUNDLED_CLI_INPUT_ERROR);
       }
     },
     60_000
