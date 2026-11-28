@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { isBuiltin } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -32,30 +33,46 @@ type Workflow = {
   jobs: Record<string, WorkflowJob>;
 };
 
+type ReleaseStep = {
+  name?: string;
+  id?: string;
+  if?: string;
+  run?: string;
+  env?: Record<string, string>;
+};
+
 const actionWorkflow = parse(
   readFileSync(join(actionDir, ".github/workflows/test.katak.yml"), "utf-8")
 ) as Workflow;
 const releaseSteps = (
   parse(readFileSync(join(actionDir, ".github/workflows/release.katak.yml"), "utf-8")) as Workflow
-).jobs.release.steps as { name?: string; run?: string; env?: Record<string, string> }[];
-const TAG_CHECK = "Check the tag is v<package.json version>";
+).jobs.release.steps as ReleaseStep[];
+const TAG_STEP = "Release only the v<package.json version> tag";
+const RELEASE_STEP = "Create GitHub release";
 
-function runReleaseStep(name: string, tag: string): { code: number; output: string } {
+function runReleaseStep(name: string, tag: string): { code: number; output: string; writes: string } {
   const step = releaseSteps.find((candidate) => candidate.name === name);
   if (!step?.run) throw new Error(`release.katak.yml has no run step named "${name}"`);
+  const dir = mkdtempSync(join(tmpdir(), "release-step-"));
+  const outputFile = join(dir, "github-output");
+  const writes = () => (existsSync(outputFile) ? readFileSync(outputFile, "utf-8") : "");
   try {
-    return {
-      code: 0,
-      output: execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
-        cwd: actionDir,
-        env: { ...process.env, ...step.env, TAG: tag },
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
-    };
+    const output = execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      cwd: actionDir,
+      env: { ...process.env, ...step.env, TAG: tag, GITHUB_OUTPUT: outputFile },
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { code: 0, output, writes: writes() };
   } catch (error) {
     const failure = error as { status?: number; stdout?: string; stderr?: string };
-    return { code: failure.status ?? 1, output: `${failure.stdout ?? ""}${failure.stderr ?? ""}` };
+    return {
+      code: failure.status ?? 1,
+      output: `${failure.stdout ?? ""}${failure.stderr ?? ""}`,
+      writes: writes(),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -161,19 +178,35 @@ describe("ci workflow consistency", () => {
 });
 
 describe("release workflow", () => {
-  it("checks the tag against package.json before it creates the release", () => {
-    const check = releaseSteps.findIndex((step) => step.name === TAG_CHECK);
-    const create = releaseSteps.findIndex((step) => step.name === "Create GitHub release");
-    expect(check).toBeGreaterThan(-1);
-    expect(check).toBeLessThan(create);
+  const version = `v${packageJson.version}`;
+
+  it("creates the release only when the tag step sets release=true, and only after it", () => {
+    const tagStep = releaseSteps.find((step) => step.name === TAG_STEP);
+    expect(tagStep?.id).toBeTruthy();
+    const create = releaseSteps.findIndex((step) => step.name === RELEASE_STEP);
+    expect(create).toBeGreaterThan(releaseSteps.indexOf(tagStep!));
+    expect(releaseSteps[create]?.if).toBe(`steps.${tagStep?.id}.outputs.release == 'true'`);
   });
 
-  it("lets v<package.json version> through and refuses every other tag", () => {
-    expect(runReleaseStep(TAG_CHECK, `v${packageJson.version}`).code).toBe(0);
-    for (const tag of ["v9.9.9", `v${packageJson.version}.1`, "v1", packageJson.version]) {
-      const refused = runReleaseStep(TAG_CHECK, tag);
+  it("releases v<package.json version>", () => {
+    expect(runReleaseStep(TAG_STEP, version)).toMatchObject({ code: 0, writes: "release=true\n" });
+  });
+
+  it("skips a moving tag with a notice and no release", () => {
+    for (const tag of ["v0", "v1", "v1.1"]) {
+      const skipped = runReleaseStep(TAG_STEP, tag);
+      expect(skipped.code, tag).toBe(0);
+      expect(skipped.output, tag).toContain("::notice::");
+      expect(skipped.writes, tag).toBe("release=false\n");
+    }
+  });
+
+  it("fails every other tag before any release", () => {
+    for (const tag of ["v9.9.9", `${version}.1`, "1.1.0", "v-next", "v1.x"]) {
+      const refused = runReleaseStep(TAG_STEP, tag);
       expect(refused.code, tag).toBeGreaterThan(0);
       expect(refused.output, tag).toContain("::error::");
+      expect(refused.writes, tag).toBe("");
     }
   });
 });
