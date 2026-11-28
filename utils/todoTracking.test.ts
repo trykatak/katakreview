@@ -35,4 +35,15 @@ describe("to-do list in a progress comment", () => {
       )
     ).toBe(true);
   });
+
+  it("counts a list another release left in progress as live, and not the same asset on another host", () => {
+    const other = TODO_SPINNER_URL.replace(`v${packageJson.version}`, "v9.9.9");
+    expect(other).not.toBe(TODO_SPINNER_URL);
+    expect(isLiveChecklistCommentBody(`<picture><img src="${other}" width="12" height="12" /></picture>`)).toBe(
+      true
+    );
+    expect(isLiveChecklistCommentBody(`<img src="https://example.com/v1.1.0/assets/todo-spinner.svg">`)).toBe(
+      false
+    );
+  });
 });

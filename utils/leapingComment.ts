@@ -27,6 +27,9 @@ export const TODO_SPINNER_URL = `https://raw.githubusercontent.com/trykatak/kata
 /** the spinner katakreview 1.0.0 wrote, so a list it left behind still counts as live. */
 const LEGACY_TODO_SPINNER_URL = "https://uploads.pullfrog.com/Progress%20Indicator.gif";
 
+const ANY_RELEASE_SPINNER_URL =
+  /https:\/\/raw\.githubusercontent\.com\/trykatak\/katakreview\/[^/\s"]+\/assets\/todo-spinner\.svg/;
+
 /**
  * A live to-do list: one item still carries the spinner. Every finished body — a
  * final summary, a salvaged answer, an error report — renders with in-progress
@@ -34,5 +37,5 @@ const LEGACY_TODO_SPINNER_URL = "https://uploads.pullfrog.com/Progress%20Indicat
  * or died without writing again.
  */
 export function isLiveChecklistCommentBody(body: string): boolean {
-  return body.includes(TODO_SPINNER_URL) || body.includes(LEGACY_TODO_SPINNER_URL);
+  return ANY_RELEASE_SPINNER_URL.test(body) || body.includes(LEGACY_TODO_SPINNER_URL);
 }
