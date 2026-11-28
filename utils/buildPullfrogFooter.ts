@@ -13,8 +13,6 @@ export const KATAK_DIVIDER = "<!-- KATAK_DIVIDER_DO_NOT_REMOVE_PLZ -->";
 /** on a review GitHub took as a comment because it refused the verdict (`isAwaitingApproval`). */
 export const VERDICT_REFUSED_MARKER = "<!-- PULLFROG_VERDICT_REFUSED -->";
 
-// SELFHOST (katakpull): no upstream logo/branding — plain text attribution only.
-
 /**
  * A run whose configured model was swapped for one Pullfrog could fund. `trial`
  * carries the account's remaining trial credits, as run-context counted them
@@ -172,7 +170,6 @@ function buildTrialDisclosure(params: {
 
 /**
  * build a run footer with configurable parts
- * SELFHOST (katakpull): no frog logo, no X link — plain text attribution only
  * order: action links (customParts) > workflow run > model > attribution > reference links
  */
 export function buildPullfrogFooter(params: BuildPullfrogFooterParams): string {

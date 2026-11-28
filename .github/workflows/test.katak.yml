@@ -91,14 +91,8 @@ jobs:
       VERTEX_MODEL_ID: gemini-3.8-flash
       KATAK_MODEL: ${{ vars.KATAK_MODEL }}
       KATAK_OPENCODE_VERSION: ${{ vars.KATAK_OPENCODE_VERSION }}
-      # CI smoke-testing shortcut only. A katak run takes Codex auth from the Vault:
-      # GET /api/run/credentials returns it as CODEX_AUTH_JSON. A GH Actions secret
-      # is immutable at runtime, so the post-hook cannot write back the rotated
-      # refresh token; CI accepts the staleness, and the secret is re-provisioned
-      # when smoke tests start failing. Do not copy this pattern into
-      # user-facing workflows.
+      # CI shortcut: a katak run takes its credentials from the Vault (/api/run/credentials), not from a repo secret
       CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
-      # Same CI shortcut. Grok access tokens live ~6h, so this one goes stale sooner.
       GROK_AUTH_JSON: ${{ secrets.GROK_AUTH_JSON }}
     steps:
       - uses: actions/checkout@v6

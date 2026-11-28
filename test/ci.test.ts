@@ -40,7 +40,6 @@ const releaseSteps = (
 ).jobs.release.steps as { name?: string; run?: string; env?: Record<string, string> }[];
 const TAG_CHECK = "Check the tag is v<package.json version>";
 
-/** what a tag push gets from one release step: its exit code and what it printed */
 function runReleaseStep(name: string, tag: string): { code: number; output: string } {
   const step = releaseSteps.find((candidate) => candidate.name === name);
   if (!step?.run) throw new Error(`release.katak.yml has no run step named "${name}"`);
@@ -189,7 +188,6 @@ const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
   },
 };
 
-/** every tracked file outside test/ and *.md with its text, which is what a release ships */
 function trackedSources(): [file: string, text: string][] {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", ".", ":(exclude)test", ":(exclude)*.md"], {
     cwd: actionDir,
@@ -227,7 +225,6 @@ describe("brand lint", () => {
   });
 });
 
-// the action sets these under KATAK_* at run time, after the start-up shim ran, so a PULLFROG_ read of one is always unset
 const SELF_ASSIGNED = [
   "TEMP_DIR",
   "DATA_DIR",
