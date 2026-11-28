@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolveCliLaunch } from "../runCli.ts";
 
 const actionDir = resolve(import.meta.dirname, "..");
 
@@ -19,6 +20,25 @@ function bootstrapOutput(env: NodeJS.ProcessEnv): string {
     return `${failure.stdout ?? ""}${failure.stderr ?? ""}`;
   }
 }
+
+// the package outcome would run npx against the real registry, so it is asserted here and not below
+describe("resolveCliLaunch", () => {
+  // `uses: ./` reports no action repository
+  it.each([
+    { actionRepository: "trykatak/katakreview", forceLocal: undefined, expected: "local" },
+    { actionRepository: "trykatak/katakreview", forceLocal: "0", expected: "local" },
+    { actionRepository: "other/repo", forceLocal: undefined, expected: "package" },
+    { actionRepository: "other/repo", forceLocal: "0", expected: "package" },
+    { actionRepository: "other/repo", forceLocal: "1", expected: "local" },
+    { actionRepository: undefined, forceLocal: undefined, expected: "package" },
+    { actionRepository: undefined, forceLocal: "1", expected: "local" },
+  ])(
+    "action repository $actionRepository, KATAK_FORCE_LOCAL_CLI $forceLocal: $expected",
+    ({ actionRepository, forceLocal, expected }) => {
+      expect(resolveCliLaunch({ actionRepository, forceLocal })).toBe(expected);
+    }
+  );
+});
 
 // katakreview is not published to npm, so a workflow that uses
 // trykatak/katakreview at any ref must get the bundled CLI, with no override set
