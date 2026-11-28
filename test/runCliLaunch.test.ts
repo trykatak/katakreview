@@ -46,11 +46,19 @@ describe("the action bootstrap", () => {
   it.each([
     {
       workflow: "uses: trykatak/katakreview@v1.0.0",
-      env: { GITHUB_ACTION_REPOSITORY: "trykatak/katakreview", GITHUB_ACTION_REF: "v1.0.0" },
+      env: {
+        GITHUB_ACTION_REPOSITORY: "trykatak/katakreview",
+        GITHUB_ACTION_REF: "v1.0.0",
+        KATAK_FORCE_LOCAL_CLI: undefined,
+      },
     },
     {
       workflow: "uses: trykatak/katakreview@main",
-      env: { GITHUB_ACTION_REPOSITORY: "trykatak/katakreview", GITHUB_ACTION_REF: "main" },
+      env: {
+        GITHUB_ACTION_REPOSITORY: "trykatak/katakreview",
+        GITHUB_ACTION_REF: "main",
+        KATAK_FORCE_LOCAL_CLI: undefined,
+      },
     },
     {
       workflow: "uses: ./ with KATAK_FORCE_LOCAL_CLI=1, as .github/workflows/katak.yml runs it",
