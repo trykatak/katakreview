@@ -10,6 +10,13 @@ import type { RouterTier } from "./models.ts";
 // mcp name constant
 export const pullfrogMcpName = "pullfrog";
 
+/**
+ * katak's GitHub App bot (the dispatcher's `KATAK_BOT_SLUG`) and its user id: the identity a run
+ * takes until the dispatcher serves run-context (LUPI-46).
+ */
+export const DEFAULT_BOT_LOGIN = "katak-review[bot]";
+export const DEFAULT_BOT_USER_ID = "332792006";
+
 /** @see {@link file://./agents/shared.ts} Agent interface that uses this type */
 export type AgentId = "claude" | "codex" | "opencode";
 

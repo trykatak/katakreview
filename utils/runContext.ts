@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import * as yes from "yes";
-import type { PushPermission, ShellPermission } from "../external.ts";
+import {
+  DEFAULT_BOT_LOGIN,
+  DEFAULT_BOT_USER_ID,
+  type PushPermission,
+  type ShellPermission,
+} from "../external.ts";
 import type { ProviderConfig, RouterTier } from "../models.ts";
 import { apiFetch } from "./apiFetch.ts";
 import type { CommercialRefusal } from "./billingErrors.ts";
@@ -144,13 +149,6 @@ export interface ModelRegistry {
   /** the harness CLIs the server's registry was written against. see `getHarnessPins`. */
   harnessPins: Record<string, string>;
 }
-
-/**
- * katak's GitHub App bot (the dispatcher's `KATAK_BOT_SLUG`) and its user id: the identity a run
- * takes until the dispatcher serves run-context (LUPI-46).
- */
-export const DEFAULT_BOT_LOGIN = "katak-review[bot]";
-export const DEFAULT_BOT_USER_ID = "332792006";
 
 const defaultSettings: RepoSettings = {
   model: null,

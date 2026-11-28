@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { agents } from "../agents/index.ts";
@@ -186,5 +188,31 @@ describe("brand lint", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("internal/index.ts module graph", () => {
+  it("reaches no node builtin and no @actions package", async () => {
+    const { metafile } = await build({
+      entryPoints: [join(actionDir, "internal/index.ts")],
+      absWorkingDir: actionDir,
+      bundle: true,
+      write: false,
+      metafile: true,
+      platform: "node",
+      format: "esm",
+      packages: "external",
+      logLevel: "silent",
+    });
+    if (!metafile) throw new Error("esbuild returned no metafile");
+    const heavy = Object.entries(metafile.inputs).flatMap(([input, { imports }]) =>
+      imports
+        .filter(
+          (imported) =>
+            imported.external && (isBuiltin(imported.path) || imported.path.startsWith("@actions/"))
+        )
+        .map((imported) => `${input} -> ${imported.path}`)
+    );
+    expect(heavy).toEqual([]);
   });
 });

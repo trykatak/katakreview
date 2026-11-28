@@ -1,7 +1,11 @@
 // changes to mode definitions should be reflected in docs/content/docs/instructions.mdx
 import { REVIEWER_AGENT_NAME } from "./agents/reviewer.ts";
-import { type AgentId, formatMcpToolRef, pullfrogMcpName } from "./external.ts";
-import { DEFAULT_BOT_LOGIN } from "./utils/runContext.ts";
+import {
+  type AgentId,
+  DEFAULT_BOT_LOGIN,
+  formatMcpToolRef,
+  pullfrogMcpName,
+} from "./external.ts";
 
 export interface Mode {
   name: string;
