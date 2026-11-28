@@ -184,7 +184,7 @@ Pass a JSON Schema via the `output_schema` input to make the agent's output requ
 
 `katakreview` is a fork of `pullfrog` (MIT) with the `PULLFROG_*` names renamed to `KATAK_*`. Set the `KATAK_*` spelling in your workflow's `env:` block; the `PULLFROG_*` spelling keeps working for workflows written before the rename, and the `KATAK_*` spelling works for every name upstream still reads under `PULLFROG_*` (`utils/legacyEnv.ts` mirrors both ways at start-up; the `KATAK_*` value wins when both are set).
 
-`uses: trykatak/katakreview@<ref>` needs no variable to start, whatever tag, branch or SHA you pin. Every ref runs the CLI bundled with the action, because `katakreview` is not published to npm. The first action step in a job installs the action's dependencies with `corepack pnpm install --frozen-lockfile --ignore-scripts`. On `ubuntu-latest` that takes about 10 seconds.
+`uses: trykatak/katakreview@<ref>` needs no variable to start, whatever tag, branch or SHA you pin. Every ref runs the CLI bundled with the action, because `katakreview` is not published to npm. The first action step in a job installs the action's dependencies with `corepack pnpm install --frozen-lockfile --ignore-scripts`. Later steps that use the same ref reuse that install. On `ubuntu-latest` the install takes about 10 seconds.
 
 | Variable | Effect |
 | --- | --- |
