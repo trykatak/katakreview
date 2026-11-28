@@ -43,14 +43,10 @@ export interface BuildPullfrogFooterParams {
   /** model slug from payload (e.g., "anthropic/claude-opus"). shown in footer as the model it runs: "Using `claude-opus-5-5`" */
   model?: string | undefined;
   /**
-   * When a Router account had a model (or the intelligent tier) selected that
-   * the server clamped to the efficient default — custom picks are card-gated
-   * wholesale. `from` is the configured slug (e.g. "anthropic/claude-opus");
-   * `reason` names the binding constraint — "card" (no card on file) renders
-   * `Using <kimi-k2> (<Claude Opus> needs a card on file)`, "noRouterPath"
-   * (no openRouterResolve yet and no stored provider key) renders a
-   * provider-key nudge — so the downgrade is visible rather than silently
-   * presenting Kimi as the pick.
+   * The server swapped the run's configured model for a default. `from` is the configured slug
+   * (e.g. "anthropic/claude-opus"). The label names the swap so it is never presented as the
+   * pick: `trial` renders `Using <model> (free trial credits)`, any other reason renders
+   * `Using <model> (<configured> needs a provider key)`, and an OSS run gets its own copy.
    */
   clamped?: ModelClamp | undefined;
   /**
