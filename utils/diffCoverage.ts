@@ -47,8 +47,6 @@ type ReadTarget = {
   endLine?: number | undefined;
 };
 
-type OffsetBase = "zero" | "one";
-
 export function countLines(params: { content: string }): number {
   const content = params.content;
   if (content.length === 0) return 0;
@@ -63,7 +61,9 @@ export function parseDiffTocEntries(params: { toc: string }): DiffTocEntry[] {
   // precomputed. accept that suffix optionally so we also parse the shorter
   // shape used in tests and in reviewComments.
   for (const line of lines) {
-    const match = line.match(/^- (.+) (?:→|->) lines (\d+)-(\d+)(?: · diff-[0-9a-f]+)?$/);
+    const match = line.match(
+      /^- (.+) (?:→|->) lines (\d+)-(\d+)(?: · diff-[0-9a-f]+)?(?: · generated)?$/
+    );
     if (!match) continue;
     const startLine = Number.parseInt(match[2], 10);
     const endLine = Number.parseInt(match[3], 10);
@@ -73,16 +73,35 @@ export function parseDiffTocEntries(params: { toc: string }): DiffTocEntry[] {
   return entries;
 }
 
+/**
+ * one entry per section of an incremental (range-diff) diff, which opens on an
+ * `@@ <file>[: <function>]` hunk header or a `## <file>[ (new)] ##` file header,
+ * either of which may be the only line naming its file.
+ */
+export function parseIncrementalDiffEntries(params: { content: string }): DiffTocEntry[] {
+  const lines = params.content.split("\n");
+  const entries: DiffTocEntry[] = [];
+  for (const [index, line] of lines.entries()) {
+    const match = line.match(/^@@ (.+)$|^[ +-]## (.+) ##$/);
+    if (!match) continue;
+    const previous = entries.at(-1);
+    if (previous) previous.endLine = index;
+    const filename = (match[1] ?? match[2]).replace(/(: | \().*$/, "");
+    entries.push({ filename, startLine: index + 1, endLine: lines.length });
+  }
+  return entries;
+}
+
 export function createDiffCoverageState(params: {
   diffPath: string;
   totalLines: number;
-  toc: string;
+  tocEntries: DiffTocEntry[];
   previous?: DiffCoverageState | undefined;
 }): DiffCoverageState {
   return {
     diffPath: params.diffPath,
     totalLines: params.totalLines,
-    tocEntries: parseDiffTocEntries({ toc: params.toc }),
+    tocEntries: params.tocEntries,
     coveredRanges: [],
     // carry forward across checkout_pr refreshes so the nudge stays "once per
     // review session". coveredRanges are intentionally not carried because
@@ -113,7 +132,6 @@ export function recordDiffReadFromToolUse(params: {
     limit: readTarget.limit,
     startLine: readTarget.startLine,
     endLine: readTarget.endLine,
-    offsetBase: resolveOffsetBase({ toolName: params.toolName }),
   });
   if (!range) return false;
 
@@ -160,14 +178,6 @@ export function getDiffCoverageBreakdown(params: {
     unreadRanges,
     files,
   };
-}
-
-function resolveOffsetBase(params: { toolName: string }): OffsetBase {
-  const lower = params.toolName.toLowerCase();
-  if (lower === "readfile" || lower.endsWith(".readfile")) {
-    return "one";
-  }
-  return "zero";
 }
 
 function isReadTool(toolName: string): boolean {
@@ -229,7 +239,6 @@ function resolveReadRange(params: {
   limit?: number | undefined;
   startLine?: number | undefined;
   endLine?: number | undefined;
-  offsetBase: OffsetBase;
 }): DiffLineRange | null {
   const totalLines = params.totalLines;
   if (totalLines <= 0) return null;
@@ -246,8 +255,8 @@ function resolveReadRange(params: {
   let startLine = 1;
   if (params.offset !== undefined) {
     if (params.offset >= 0) {
-      const normalizedOffset =
-        params.offsetBase === "zero" ? params.offset + 1 : params.offset === 0 ? 1 : params.offset;
+      // every read tool counts lines from 1 (OpenCode since its #13198); 0 means the first line too
+      const normalizedOffset = params.offset === 0 ? 1 : params.offset;
       startLine = clampLine({ value: normalizedOffset, totalLines });
     } else {
       startLine = clampLine({ value: totalLines + params.offset + 1, totalLines });

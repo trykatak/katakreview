@@ -1,6 +1,7 @@
 import type { AgentCredential, AgentUsage } from "./agents/shared.ts";
 import type { PrepResult } from "./prep/types.ts";
 import type { AgentDiagnostic } from "./utils/agentHangReport.ts";
+import type { ModelClamp } from "./utils/buildPullfrogFooter.ts";
 import { log } from "./utils/cli.ts";
 import type { DiffCoverageState } from "./utils/diffCoverage.ts";
 import {
@@ -50,7 +51,7 @@ export interface RepoToolState {
   /** working directory: primary = `process.cwd()`; secondary = `ctx.tmpdir/xrepo/<name>` */
   dir: string;
   access: RepoAccess;
-  // default branch name. for the primary this comes from ctx.repo.data; for
+  // default branch name. for the primary this comes from ctx.repo; for
   // secondaries it's captured by checkout_repo and drives the restricted-mode
   // default-branch push guard.
   defaultBranch?: string;
@@ -76,7 +77,7 @@ export interface RepoToolState {
   // issue or PR number (same number space in GitHub)
   issueNumber?: number;
   // PR HEAD sha at checkout time — used to detect new commits pushed during a review
-  checkoutSha?: string;
+  checkoutSha?: string | undefined;
   // commentable lines per file at checkoutSha — captured during checkout_pr so
   // review-time inline-comment validation matches the diff GitHub will anchor
   // to (commit_id=checkoutSha). without this, a PR update between checkout and
@@ -101,6 +102,16 @@ export interface RepoToolState {
   beforeSha?: string;
   diffCoverage?: DiffCoverageState | undefined;
 }
+
+/**
+ * unseeded = no comment yet (the first write creates one), open = active comment
+ * (writes edit it in place), closed = shut on purpose, whether or not a comment
+ * ever existed (writes are skipped).
+ */
+export type ProgressCommentState =
+  | { status: "unseeded" }
+  | { status: "open"; comment: ProgressComment }
+  | { status: "closed" };
 
 /**
  * mutable per-run record of facts that occurred during execution. shared
@@ -133,6 +144,8 @@ export interface ToolState {
   repos: Map<string, RepoToolState>;
   // key into `repos` for the primary (triggering) repo.
   primaryRepoKey: string;
+  // epoch ms this process began: what separates a review this run posted from an earlier run's.
+  startedAt: number;
   selectedMode?: string;
   // number of prepush hook failures this run. push_branch runs the hook
   // while this is 0 and skips it once non-zero; never decremented within
@@ -143,7 +156,13 @@ export interface ToolState {
   // model that cannot serialize `body` fails loudly instead of looping until it
   // probes the tool with placeholder text. reset by any successful submission.
   noopReviewSubmissions: number;
+  // create_pull_request_review calls refused for an inline comment with no text,
+  // bounded by MAX_EMPTY_COMMENT_REFUSALS.
+  emptyCommentRefusals: number;
   backgroundProcesses: Map<string, BackgroundProcess>;
+  // files a tool wrote for the agent and named in its result (diffs, CI logs, review threads,
+  // spilled git output). shell-less codex can read these and the checkouts, nothing else.
+  handedOver: Set<string>;
   browserDaemon?: BrowserDaemon | undefined;
   review?: {
     id: number;
@@ -160,7 +179,14 @@ export interface ToolState {
   // `url` is the submitted review's html_url when one landed — the artifact a
   // reader most wants from the `Pullfrog` check, so it is surfaced as a link in
   // that check's summary. absent when the run produced no review.
-  approval?: { wouldApprove: boolean; sha: string | undefined; url?: string | undefined };
+  // `refusedByGitHub`: the verdict stands for `pullfrog-approval`, but posted as a comment, so it
+  // never arms auto-merge.
+  approval?: {
+    wouldApprove: boolean;
+    sha: string | undefined;
+    url?: string | undefined;
+    refusedByGitHub?: boolean | undefined;
+  };
   // the checkoutSha that report_progress's `no_review_needed` declared needs no review —
   // IncrementalReview's non-substantive exit, which carries the prior verdict forward.
   noReviewNeededSha?: string | undefined;
@@ -178,8 +204,7 @@ export interface ToolState {
     promise: Promise<PrepResult[]> | undefined;
     results: PrepResult[] | undefined;
   };
-  // undefined = no comment yet, object = active comment, null = deliberately deleted
-  progressComment: ProgressComment | null | undefined;
+  progressComment: ProgressCommentState;
   // immutable snapshot: true if a progress comment was pre-created at init time.
   // survives deleteProgressComment so handleAgentResult can still detect "expected but never reported".
   hadProgressComment: boolean;
@@ -224,12 +249,21 @@ export interface ToolState {
   // the error-path / exit-signal callers from a redundant second PATCH
   // after the success path already persisted.
   learningsPersistAttempted?: boolean;
+  // which lines of the learnings file the agent read before the reflection turn, for the
+  // end-of-run `» learnings:` line. `learningsReflected` stops the count there.
+  learningsReads?: DiffCoverageState;
+  // other tool calls naming the file before then (a search, a shell command), whose lines are unknown
+  learningsLookups?: number;
+  learningsReflected?: boolean;
   // org-level cross-repo learnings tmpfile — same lifecycle as the repo-level
   // learnings file but seeded from `Account.xrepoLearnings` and only on
   // --xrepo runs. persisted to /api/account/[owner]/xrepo-learnings.
   xrepoLearningsFilePath?: string;
   xrepoLearningsSeed?: string;
   xrepoLearningsPersistAttempted?: boolean;
+  // a run steered by someone who cannot push here reads learnings but never writes them:
+  // every later run, a maintainer's included, trusts them as context.
+  learningsLocked?: boolean;
   output?: string | undefined;
   usageEntries: AgentUsage[];
   model?: string | undefined;
@@ -257,7 +291,7 @@ export interface ToolState {
   // the card gate ("card") from a pick that has no openRouterResolve yet and
   // no stored provider key ("noRouterPath", a model OpenRouter doesn't serve
   // yet).
-  modelClamped?: { from: string; reason: "card" | "noRouterPath" | "oss" | "trial" } | undefined;
+  modelClamped?: ModelClamp | undefined;
   // true when the run's model costs are covered by the Pullfrog for OSS
   // program. carried into footers (incl. error comments built from toolState
   // alone) so the "via Pullfrog for OSS" attribution is consistent everywhere.
@@ -305,11 +339,14 @@ export function initToolState(params: InitToolStateParams): ToolState {
   return {
     repos,
     primaryRepoKey,
-    progressComment: resolved,
+    startedAt: Date.now(),
+    progressComment: resolved ? { status: "open", comment: resolved } : { status: "unseeded" },
     hadProgressComment: !!resolved,
     prepushFailureCount: 0,
     noopReviewSubmissions: 0,
+    emptyCommentRefusals: 0,
     backgroundProcesses: new Map(),
+    handedOver: new Set(),
     usageEntries: [],
   };
 }

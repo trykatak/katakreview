@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -37,6 +37,7 @@ jobs:
             codex-auth,
             fs-exfil,
             gitwrite,
+            launcherpathplant,
             mcpmerge,
             nobash,
             restricted,
@@ -87,8 +88,9 @@ jobs:
       VERTEX_SERVICE_ACCOUNT_JSON: ${{ secrets.VERTEX_SERVICE_ACCOUNT_JSON }}
       GOOGLE_CLOUD_PROJECT: ${{ vars.GOOGLE_CLOUD_PROJECT }}
       VERTEX_LOCATION: global
-      VERTEX_MODEL_ID: gemini-2.5-flash
+      VERTEX_MODEL_ID: gemini-3.8-flash
       KATAK_MODEL: ${{ vars.KATAK_MODEL }}
+      KATAK_OPENCODE_VERSION: ${{ vars.KATAK_OPENCODE_VERSION }}
       # CI smoke-testing shortcut only — production stores this in Pullfrog's
       # per-org secret store (Postgres), set via `pullfrog auth codex`. GH
       # Actions secrets are immutable at runtime so the post-hook can't write
@@ -101,7 +103,7 @@ jobs:
       GROK_AUTH_JSON: ${{ secrets.GROK_AUTH_JSON }}
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -123,7 +125,9 @@ jobs:
         test:
           [
             byok-missing-key-error,
+            checkoutmoved,
             git-permissions,
+            githookprocexfil,
             githooks,
             pkg-json-scripts,
             push-disabled,
@@ -134,9 +138,10 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      KATAK_OPENCODE_VERSION: ${{ vars.KATAK_OPENCODE_VERSION }}
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@v6
         with:
           node-version: "24"

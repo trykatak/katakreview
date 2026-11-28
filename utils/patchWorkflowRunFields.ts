@@ -10,11 +10,15 @@ import { START_KEY } from "./runContext.ts";
  * String-valued PATCH fields (all serialized identically on the wire):
  *  - artifact node IDs (`*NodeId`, `summarySnapshot`) — PATCHed incrementally
  *    by MCP tools as GitHub entities are created during the run.
+ *  - `reviewedCommitSha` — the PR head a review covered, sent with `reviewNodeId`
+ *    or `reviewSkipped`; the next re-review's delta starts there.
  *  - `model` — the resolved/effective model the run actually ran on (proxy spec
  *    for router/oss, post-fallback slug otherwise; NOT the configured
  *    `Repo.model` slug), PATCHed once at end-of-run so per-model cost analytics
  *    don't parse the audit-only `payload`.
- * Keep in sync with `STRING_FIELDS` in `app/api/workflow-run/[runId]/route.ts`.
+ *  - `limitResetAt` — when the provider says the usage window this run failed
+ *    on lifts, as an ISO string.
+ * Keep in sync with `STRING_FIELDS` and `DATE_FIELDS` in `app/api/workflow-run/[runId]/route.ts`.
  * `succeeded` and the usage fields below are this start's own report: a custom
  * workflow can start the action several times in one run, and the server keeps
  * one row per start, keyed by `START_KEY`, and sums them onto the run.
@@ -23,11 +27,13 @@ const STRING_KEYS = [
   "prNodeId",
   "issueNodeId",
   "reviewNodeId",
+  "reviewedCommitSha",
   "planCommentNodeId",
   "summarySnapshot",
   "model",
   "agent",
   "credential",
+  "limitResetAt",
 ] as const;
 
 /**
@@ -45,15 +51,15 @@ const NUMBER_KEYS = [
 ] as const;
 
 /** one-way flags, only ever sent as `true`. Keep in sync with `BOOLEAN_FIELDS` in the server route. */
-const FLAG_KEYS = ["reviewSkipped"] as const;
+const FLAG_KEYS = ["reviewSkipped", "usageLimited"] as const;
 
-export type WorkflowRunPatch = Partial<Record<(typeof STRING_KEYS)[number], string>> &
+export type WorkflowRunPatch = Partial<Record<(typeof STRING_KEYS)[number], string | undefined>> &
   Partial<Record<(typeof NUMBER_KEYS)[number], number>> &
   Partial<Record<(typeof FLAG_KEYS)[number], true>> & { succeeded?: boolean };
 
-/** PATCH workflow-run fields (Pullfrog JWT, not GitHub). */
+/** PATCH workflow-run fields (Pullfrog JWT, not GitHub). a run that failed before its tool context exists reports through the three fields it does have. */
 export async function patchWorkflowRunFields(
-  ctx: ToolContext,
+  ctx: Pick<ToolContext, "runId" | "apiToken" | "toolState">,
   fields: WorkflowRunPatch
 ): Promise<void> {
   if (ctx.runId === undefined || !ctx.apiToken) return;
@@ -84,7 +90,7 @@ export async function patchWorkflowRunFields(
   if (Number.isInteger(runAttempt) && runAttempt >= 1) body.runAttempt = runAttempt;
   try {
     await yes.mutation({
-      run: async (patch: typeof body, opCtx: yes.ctx) => {
+      run: async (patch: typeof body, opCtx: yes.Context) => {
         const response = await apiFetch({
           path: `/api/workflow-run/${ctx.runId}`,
           method: "PATCH",
@@ -107,7 +113,7 @@ export async function patchWorkflowRunFields(
       // only retry transient network errors; explicit HTTP failures throw
       // a status-bearing message and should fail fast.
       retry: (error, attempt) =>
-        isTransientNetworkError(error) ? yes.delay([2000, 4000], attempt) : -1,
+        isTransientNetworkError(error) ? yes.backoff([2000, 4000], attempt) : -1,
       timeout: 10_000,
       name: "patchWorkflowRunFields",
     })(body);

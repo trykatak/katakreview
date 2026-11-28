@@ -5,12 +5,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { detect } from "package-manager-detector";
 import { agents } from "./agents/index.ts";
+import { opencodeGeneration } from "./agents/opencodeGeneration.ts";
+import { hasDeliveredReview } from "./agents/postRun.ts";
 import { subagentDeniedToolNames } from "./agents/subagentToolGates.ts";
 import { findDanglingPromptToolRefs } from "./external.ts";
+import { resolveAskModels } from "./mcp/askModel.ts";
 import { reportProgress } from "./mcp/comment.ts";
 import { startInstallation } from "./mcp/dependencies.ts";
+import { adoptPostedReview } from "./mcp/review.ts";
 import { startMcpHttpServer, type ToolContext } from "./mcp/server.ts";
-import { getSandboxMethod } from "./mcp/shell.ts";
 import { computeModes } from "./modes.ts";
 import { initToolState, primaryRepoState } from "./toolState.ts";
 import {
@@ -19,15 +22,24 @@ import {
   createProcessOutputActivityTimeout,
   DEFAULT_ACTIVITY_CHECK_INTERVAL_MS,
 } from "./utils/activity.ts";
-import { resolveAgent, resolveModel } from "./utils/agent.ts";
+import {
+  activateOpenAICompatibleSet,
+  codexAllowed,
+  codexGranted,
+  resolveAgent,
+  resolveModel,
+  resolveRunAgent,
+} from "./utils/agent.ts";
 import {
   buildRejectedCredentialError,
+  buildTrialSpentError,
   NoUsableCredentialError,
   validateAgentApiKey,
 } from "./utils/apiKeys.ts";
 import { formatCommercialGateSummary } from "./utils/billingErrors.ts";
 import { resolveBody } from "./utils/body.ts";
 import { log } from "./utils/cli.ts";
+import { installCodenav, logCodenavCalls } from "./utils/codenav.ts";
 import { installCodexAuth, installXaiAuth, KATAK_DATA_DIR } from "./utils/codexHome.ts";
 import { checkConfiguredCredentials } from "./utils/credentialFallback.ts";
 import {
@@ -37,7 +49,7 @@ import {
 } from "./utils/credentialPool.ts";
 import { recordDiffReadFromToolUse } from "./utils/diffCoverage.ts";
 import { onExitSignal } from "./utils/exitHandler.ts";
-import { resolveGit, setGitAuthServer } from "./utils/gitAuth.ts";
+import { resolveGit, setGitAuthServer, snapshotGitHooks } from "./utils/gitAuth.ts";
 import { startGitAuthServer } from "./utils/gitAuthServer.ts";
 import {
   createOctokit,
@@ -45,11 +57,16 @@ import {
   writeGitHubUsageSummaryToFile,
 } from "./utils/github.ts";
 import { resolveInstructions } from "./utils/instructions.ts";
+import { setBotLogin } from "./utils/isPullfrog.ts";
+import { startKeylessAuth } from "./utils/keylessAuth.ts";
 import {
+  learningsWithheld,
   persistLearnings,
   persistXrepoLearnings,
+  recordLearningsRead,
   seedLearningsFile,
   seedXrepoLearningsFile,
+  trackLearningsReads,
 } from "./utils/learnings.ts";
 import { describeSetupFailure, executeLifecycleHook } from "./utils/lifecycle.ts";
 import { buildModelAccessError, decideModelAccess } from "./utils/modelAccess.ts";
@@ -58,6 +75,8 @@ import {
   captureAuthorizedModels,
   captureBaselineModels,
   getAuthorizedModels,
+  getModelsCatalogFailure,
+  seedModelsCatalog,
 } from "./utils/openCodeModels.ts";
 import { applyOverrides } from "./utils/overrides.ts";
 import {
@@ -67,24 +86,38 @@ import {
   resolvePackageManagerSpec,
 } from "./utils/packageManager.ts";
 import { aggregateUsage, patchWorkflowRunFields } from "./utils/patchWorkflowRunFields.ts";
-import { resolveOutputSchema, resolvePayload, resolvePromptInput } from "./utils/payload.ts";
+import { getPathSandbox, unsandboxedRunnerSummary } from "./utils/pathSandbox.ts";
+import {
+  isOutsideAuthor,
+  isOutsideThread,
+  resolveOutputSchema,
+  resolvePayload,
+  resolvePromptInput,
+} from "./utils/payload.ts";
 import { resolveTrialFallback, runProxyResolution } from "./utils/proxy.ts";
 import { fetchPreviousSnapshot, persistSummary, seedSummaryFile } from "./utils/prSummary.ts";
 import { handleAgentResult } from "./utils/run.ts";
-import { resolveRunContextData } from "./utils/runContextData.ts";
+import { getDefaultBranch, resolveRunContextData } from "./utils/runContextData.ts";
 import { ossEffortFloor } from "./utils/runEffort.ts";
 import { renderRunError } from "./utils/runErrorRenderer.ts";
 import {
+  finalizeRunChecks,
   finalizeSuccessRun,
   persistRunArtifacts,
   writeRunErrorOutputs,
 } from "./utils/runLifecycle.ts";
 import { logRunStartup } from "./utils/runStartupLog.ts";
+import {
+  getSandboxMethod,
+  getUsernsProbeError,
+  narrowProcessPath,
+  recordGitDir,
+} from "./utils/sandbox.ts";
 import { setEnvAllowlist } from "./utils/secrets.ts";
 import { createTempDirectory, setupGit, wipeRunnerLeakSurface } from "./utils/setup.ts";
 import { reportStatusChecks } from "./utils/statusChecks.ts";
 import { killTrackedChildren } from "./utils/subprocess.ts";
-import { resolveTimeoutMs, TIMEOUT_DISABLED } from "./utils/time.ts";
+import { resolveRunTimeout } from "./utils/time.ts";
 import { Timer } from "./utils/timer.ts";
 import { createTodoTracker } from "./utils/todoTracking.ts";
 import {
@@ -93,13 +126,14 @@ import {
   getMcpTokenRefresh,
   resolveTokens,
 } from "./utils/token.ts";
+import { reportUsageLimit } from "./utils/usageLimit.ts";
 import {
   cleanupVertexCredentials,
   materializeVertexCredentials,
   type VertexCredentials,
 } from "./utils/vertex.ts";
 import { resolveRun } from "./utils/workflow.ts";
-import { dirtyTrackedPaths, restoreDirtiedSince } from "./utils/worktree.ts";
+import { dirtyTrackedPaths, gitStatusSummary, restoreDirtiedSince } from "./utils/worktree.ts";
 
 export { Inputs } from "./utils/payload.ts";
 
@@ -149,18 +183,18 @@ export async function main(): Promise<MainResult> {
   // resolve and fingerprint git binary before any agent code runs
   resolveGit();
 
-  // get job token for initial API calls
+  // the job token is only run-context's bearer; GitHub reads use the installation token (#1584)
   const jobToken = getJobToken();
-  const initialOctokit = createOctokit(jobToken);
+  const routing = typeof resolvedPromptInput === "string" ? undefined : resolvedPromptInput.routing;
   const runContext = await resolveRunContextData({
-    octokit: initialOctokit,
     token: jobToken,
     runType: typeof resolvedPromptInput === "string" ? undefined : resolvedPromptInput.type,
     plainPrompt: typeof resolvedPromptInput === "string",
-    routedTier:
-      typeof resolvedPromptInput === "string" ? undefined : resolvedPromptInput.routing?.tier,
+    routedTier: routing?.tier,
+    routedModel: routing?.model,
   });
   timer.checkpoint("runContextData");
+  setBotLogin(runContext.repoSettings.botLogin);
 
   const payload = resolvePayload(resolvedPromptInput, runContext.repoSettings);
 
@@ -198,6 +232,8 @@ export async function main(): Promise<MainResult> {
     // gate-refusal path: posts one comment and exits, so no agent and no gh token
     await using _commentTokenRef = await resolveTokens({
       push: "disabled",
+      shell: "disabled",
+      workflows: false,
       authorPermission: undefined,
       oidc: oidcCredentials,
     });
@@ -231,6 +267,32 @@ export async function main(): Promise<MainResult> {
   using tempDir = createTempDirectory();
   const tmpdir = tempDir.path;
 
+  // probed here, before the agent can touch what either sandbox reads. with neither, the MCP git tool
+  // runs unconfined as this process: a hook or config it plants reads this process's environment and
+  // writes anywhere the job can, so the run stops before anything is minted for the agent.
+  const pathSandbox = getPathSandbox({ cwd: payload.cwd });
+  if (process.env.CI === "true" && getSandboxMethod() === "none" && pathSandbox === "none") {
+    await using _commentTokenRef = await resolveTokens({
+      push: "disabled",
+      shell: "disabled",
+      workflows: false,
+      authorPermission: undefined,
+      oidc: oidcCredentials,
+    });
+    const body = unsandboxedRunnerSummary(getUsernsProbeError());
+    log.error("» this runner can sandbox neither shell nor git commands");
+    await writeRunErrorOutputs({ rendered: { summary: body, comment: body }, toolState });
+    return { success: false, error: "this runner can sandbox neither shell nor git commands" };
+  }
+
+  // wipe the GHA runner's known credential leak surface inside $RUNNER_TEMP
+  // before the agent spawns, and before the first git call: the path sandbox
+  // cannot read actions/checkout@v6's credential file, and git dies on an
+  // include it cannot read where it skips one that is gone. setupGit's
+  // includeIf strip handles the matching dangling references in the user's
+  // .git/config. see wipeRunnerLeakSurface for the leak inventory and threat model.
+  wipeRunnerLeakSurface();
+
   // install OpenCode + capture the BASELINE model set BEFORE dbSecrets and
   // Codex auth.json are in scope. this is the set of models OpenCode can
   // route from the runner's pre-existing environment alone (workflow
@@ -249,9 +311,14 @@ export async function main(): Promise<MainResult> {
   // customer run died before the agent started. with no repo dir resolved there
   // is nothing to protect, so the window simply does not open.
   const repoDir = payload.cwd;
-  const preIntrospectionDirty = repoDir ? await dirtyTrackedPaths({ cwd: repoDir }) : null;
+  const preIntrospectionDirty = repoDir ? dirtyTrackedPaths({ cwd: repoDir }) : null;
+  // decided from the checkout, before anything installs or runs opencode; every later read reuses it.
+  opencodeGeneration({ cwd: repoDir ?? process.cwd(), rollouts: payload.rollouts ?? [] });
   const opencodeCliPath = await agents.opencode.install();
-  captureBaselineModels({ cliPath: opencodeCliPath, tmpdir });
+  // not alongside the install: its `spawnSync` tar extraction blocks the event loop, which spent the
+  // download's timeout on every first attempt on a hosted runner
+  await seedModelsCatalog(tmpdir);
+  await captureBaselineModels({ cliPath: opencodeCliPath, tmpdir });
 
   // DRAGON: nothing above this block may resolve a model or read a provider env var — console-stored
   // config (`OPENAI_COMPATIBLE_MODEL`, `BEDROCK_MODEL_ID`, …) is not in process.env yet. 0.1.85 did, and broke every such run (#1433).
@@ -273,9 +340,21 @@ export async function main(): Promise<MainResult> {
     if (count > 0) log.info(`» ${count} db secret(s) loaded`);
   }
 
+  // a named OpenAI-compatible set only exists from here on when it is stored in Pullfrog.
+  const openAICompatibleSet = activateOpenAICompatibleSet({ slug: payload.model });
+
+  // keyless auth is the first credential a provider tries, so it starts before the pool loads,
+  // and before model discovery so opencode reads the provider as authorized.
+  await using keyless = await startKeylessAuth({ oidc: oidcCredentials });
+
   // load one stored subscription per provider for the discovery below. `injected` keeps a
   // workflow credential distinct from a stored one now that both sit in process.env.
-  await initializeCredentialPool({ ctx: runContext, slug: payload.model, injected });
+  await initializeCredentialPool({
+    ctx: runContext,
+    slug: payload.model,
+    injected,
+    exclude: keyless.suppressed,
+  });
 
   // materialize the subscription auth.json entries (idempotent — the opencode
   // agent re-calls both inside run() and writes the same file; the writer
@@ -293,11 +372,11 @@ export async function main(): Promise<MainResult> {
   // decision and the opencode-agent path of validateAgentApiKey — strictly
   // more accurate than the static envVars/managedCredentials catalog,
   // which can miss new auth shapes.
-  captureAuthorizedModels({ cliPath: opencodeCliPath, tmpdir });
+  await captureAuthorizedModels({ cliPath: opencodeCliPath, tmpdir });
 
   // close the window opened before the baseline capture.
   if (preIntrospectionDirty && repoDir) {
-    await restoreDirtiedSince({
+    restoreDirtiedSince({
       before: preIntrospectionDirty,
       actor: "model introspection",
       cwd: repoDir,
@@ -318,22 +397,6 @@ export async function main(): Promise<MainResult> {
     );
   }
 
-  // resolve tokens first — acquireNewToken needs OIDC env vars for token exchange
-  await using tokenRef = await resolveTokens({
-    push: payload.push,
-    authorPermission: payload.event.authorPermission,
-    xrepo: payload.xrepo,
-    xrepoGrant: payload.xrepoGrant,
-    oidc: oidcCredentials,
-  });
-
-  // wipe the GHA runner's known credential leak surface inside $RUNNER_TEMP
-  // before the agent spawns. our installation token is already in memory
-  // (tokenRef above), and setupGit's includeIf strip handles the matching
-  // dangling references in the user's .git/config. see wipeRunnerLeakSurface
-  // for the leak inventory and threat model.
-  wipeRunnerLeakSurface();
-
   // probe the sandbox ONCE, here, rather than lazily inside the first
   // `spawnShell`. on an unprivileged Kubernetes/ARC runner every PID-namespace
   // method fails, so every `pullfrog_shell` call throws — but detection used to
@@ -342,22 +405,39 @@ export async function main(): Promise<MainResult> {
   // dead tool calls in 24h, all green, with agents submitting reviews whose
   // tests they had decided to run and could not (#1093). resolving it to
   // `disabled` up front makes the tool set and the prompt agree with reality,
-  // and gives the operator one line they can act on.
+  // and gives the operator one line they can act on. it runs before the mint so
+  // a run left without a shell is not handed a `gh` token it cannot use (#1517).
   if (payload.shell !== "disabled" && process.env.CI === "true" && getSandboxMethod() === "none") {
     payload.shell = "disabled";
+    payload.shellUnsandboxable = true;
+    payload.codenav = false;
     log.warning(
-      "» shell commands are disabled for this run: this runner provides no PID-namespace isolation " +
+      "» shell commands and the `gh` tool are disabled for this run: this runner provides no PID-namespace isolation " +
         "(unprivileged unshare, sudo unshare and userns-nested unshare all failed). " +
-        "on a self-hosted Kubernetes/ARC runner, allow user-namespace creation in the pod's seccomp " +
-        "profile — see https://docs.pullfrog.com/security#self-hosted-runners"
+        "on a self-hosted Kubernetes/ARC runner, allow user-namespace creation in the pod's seccomp profile."
     );
   }
+  // `enabled` gives the agent the environment this protects, and needs the customer's PATH natively
+  if (payload.shell !== "enabled") narrowProcessPath(tmpdir);
 
-  // clear OIDC env vars in restricted mode to prevent agent from minting tokens
-  if (payload.shell !== "enabled") {
-    delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
-    delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-  }
+  // resolve tokens first — acquireNewToken needs OIDC env vars for token exchange
+  await using tokenRef = await resolveTokens({
+    push: payload.push,
+    shell: payload.shell,
+    workflows: !isOutsideThread(payload.event),
+    authorPermission: payload.event.authorPermission,
+    xrepo: payload.xrepo,
+    xrepoGrant: payload.xrepoGrant,
+    oidc: oidcCredentials,
+  });
+
+  // clear the OIDC request env so the agent can't mint installation tokens itself.
+  // mid-run token refresh uses the `oidcCredentials` snapshot above, not process.env,
+  // so this is safe in every shell tier — including `enabled`, which passes the full
+  // env to shell commands and so would otherwise hand that mint primitive to any
+  // injected command (a full-permission token for the repo, with no body).
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
 
   // Proxy decision: mint an OpenRouter key for OSS repos or managed billing
   // accounts. BillingError (402) and TransientError (503) get rendered inside
@@ -411,10 +491,20 @@ export async function main(): Promise<MainResult> {
     await using gitAuthServer = await startGitAuthServer(tmpdir);
     setGitAuthServer(gitAuthServer);
 
+    // KATAK SELFHOST: `codexGranted` ORs the dispatch payload's `codexArm` into
+    // the grant until katak's dispatcher serves run-context (LUPI-46).
+    const codexAgent = codexAllowed({
+      granted: codexGranted({
+        granted: runContext.repoSettings.codexHarness,
+        codexArm: payload.codexArm,
+      }),
+      rollouts: payload.rollouts ?? [],
+    });
     let resolvedModel = resolveModel({ slug: payload.model });
     if (!resolvedModel && !payload.proxyModel && runContext.credentialAccess?.candidates.length) {
       resolvedModel = resolvePoolModel({
-        codexAgent: runContext.repoSettings.codexAgent || payload.codexArm === true,
+        codexAgent,
+        shell: payload.shell,
       });
     }
     let poolSelected =
@@ -492,17 +582,15 @@ export async function main(): Promise<MainResult> {
     }
     vertexCredentials = materializeVertexCredentials({ model: resolvedModel });
 
-    let agent = resolveAgent({
+    let agent = await resolveRunAgent({
       model: resolvedModel,
       proxyModel: payload.proxyModel,
-      // the account opt-in and the canary arm are both admissions to codex, so
-      // they OR: an account that opted in explicitly always gets it, and the
-      // canary widens the pool without ever demoting a run that already had it.
-      codexAgent: runContext.repoSettings.codexAgent || payload.codexArm === true,
+      codexAgent,
+      shell: payload.shell,
     });
 
     // record the harness that actually ran. `agent` is what the run DID;
-    // `WorkflowRun.codexArm` is what it was ASSIGNED — comparing arms on the
+    // `WorkflowRun.rolloutsAssigned` is what it was ASSIGNED — comparing arms on the
     // assignment is what keeps runs that die before this PATCH in the analysis.
     toolState.agent = agent.name;
 
@@ -542,6 +630,7 @@ export async function main(): Promise<MainResult> {
           name: runContext.repo.name,
           secretsUnavailable: runContext.secretsUnavailable,
           routerUnfunded: runContext.routerUnfunded,
+          openAICompatibleSet,
         });
       } catch (missingKey) {
         // the trial fallback fires HERE and nowhere earlier: this is the first
@@ -562,11 +651,19 @@ export async function main(): Promise<MainResult> {
             ? await resolveTrialFallback({
                 payload,
                 configuredModel: effectiveModel,
+                creditsLeftUsd: runContext.trialCreditsLeftUsd,
                 oidcCredentials,
                 repo: runContext.repo,
                 toolState,
               })
             : false;
+        // a trial whose credits are spent would otherwise read "add an API key" with no
+        // word that the free credits it had been running on are gone.
+        const trialSpent =
+          runContext.trialCreditsLeftUsd !== undefined && runContext.trialCreditsLeftUsd <= 0;
+        if (!funded && trialSpent && missingKey instanceof NoUsableCredentialError) {
+          throw new Error(buildTrialSpentError({ owner: runContext.repo.owner }));
+        }
         if (!funded) throw missingKey;
         // the run is now Router-served, and only opencode speaks that provider —
         // the harness picked above was chosen for a credential that does not
@@ -576,7 +673,8 @@ export async function main(): Promise<MainResult> {
         agent = resolveAgent({
           model: resolvedModel,
           proxyModel: payload.proxyModel,
-          codexAgent: runContext.repoSettings.codexAgent || payload.codexArm === true,
+          codexAgent,
+          shell: payload.shell,
         });
         toolState.agent = agent.name;
       }
@@ -590,7 +688,10 @@ export async function main(): Promise<MainResult> {
       toolState,
       shell: payload.shell,
       postCheckoutScript: runContext.repoSettings.postCheckoutScript,
+      botLogin: runContext.repoSettings.botLogin,
+      botUserId: runContext.repoSettings.botUserId,
     });
+    if (payload.shell !== "enabled") recordGitDir();
     timer.checkpoint("git");
 
     // pin the project's package manager via corepack BEFORE the setup hook
@@ -638,16 +739,25 @@ export async function main(): Promise<MainResult> {
 
     const agentId = agent.name;
     const modes = [
-      ...computeModes(agentId, runContext.repoSettings.signedCommits),
+      ...computeModes({
+        agentId,
+        signedCommits: runContext.repoSettings.signedCommits,
+        botLogin: runContext.repoSettings.botLogin,
+      }),
       ...runContext.repoSettings.modes,
     ];
 
     const outputSchema = resolveOutputSchema();
 
+    const repo = {
+      ...runContext.repo,
+      defaultBranch: await getDefaultBranch({ octokit, repo: runContext.repo }),
+    };
+
     // mcpServerUrl and tmpdir are set after server starts
     toolContext = {
       agentId,
-      repo: runContext.repo,
+      repo,
       payload,
       octokit,
       // live getter so raw-token consumers (asset fetches, plan/summary-comment
@@ -663,10 +773,13 @@ export async function main(): Promise<MainResult> {
       refreshGitToken: tokenRef.refreshGitToken,
       readToken: tokenRef.readToken,
       ghToken: tokenRef.ghToken,
+      shellToken: tokenRef.shellToken,
       xrepo: payload.xrepo,
       apiToken: runContext.apiToken,
       modes,
       postCheckoutScript: runContext.repoSettings.postCheckoutScript,
+      botLogin: runContext.repoSettings.botLogin,
+      botUserId: runContext.repoSettings.botUserId,
       prepushScript: runContext.repoSettings.prepushScript,
       prApproveEnabled: runContext.repoSettings.prApproveEnabled,
       reviewDrafts: runContext.repoSettings.reviewDrafts,
@@ -682,7 +795,9 @@ export async function main(): Promise<MainResult> {
       oss: runContext.oss,
       plan: runContext.plan,
       resolvedModel,
+      askModels: resolveAskModels({ runContext, proxied: !!payload.proxyModel }),
     };
+    if (payload.codenav) installCodenav(tmpdir);
     await using mcpHttpServer = await startMcpHttpServer(toolContext, { outputSchema });
     toolContext.mcpServerUrl = mcpHttpServer.url;
     log.info(`» MCP server started at ${mcpHttpServer.url}`);
@@ -708,31 +823,41 @@ export async function main(): Promise<MainResult> {
     // on failure toolState.learningsFilePath stays unset, and downstream
     // consumers (`persistLearnings`, agent harnesses, `resolveInstructions`)
     // all treat undefined as "no learnings affordance this run".
-    try {
-      const learningsPath = await seedLearningsFile({
-        tmpdir,
-        current: runContext.repoSettings.learnings,
-      });
-      toolState.learningsFilePath = learningsPath;
-      // file on disk is the verbatim DB body, so the seed used for
-      // change-detection is just `current ?? ""` (trimmed). persistLearnings
-      // byte-compares against the trimmed read-back to skip no-op PATCHes.
-      toolState.learningsSeed = (runContext.repoSettings.learnings ?? "").trim();
-      log.info(
-        `» learnings seeded at ${learningsPath} (existing=${runContext.repoSettings.learnings ? "yes" : "no"})`
-      );
-      const ctxForExit = toolContext;
-      onExitSignal(() => persistLearnings(ctxForExit));
-    } catch (err) {
-      log.warning(
-        `» learnings seed failed: ${err instanceof Error ? err.message : String(err)} — continuing without learnings file`
-      );
+    toolState.learningsLocked = isOutsideAuthor(payload.event) || isOutsideThread(payload.event);
+    if (learningsWithheld(payload)) {
+      log.info("» learnings: withheld (rollout no-learnings)");
+    } else {
+      try {
+        const learningsPath = await seedLearningsFile({
+          tmpdir,
+          current: runContext.repoSettings.learnings,
+        });
+        toolState.learningsFilePath = learningsPath;
+        // file on disk is the verbatim DB body, so the seed used for
+        // change-detection is just `current ?? ""` (trimmed). persistLearnings
+        // byte-compares against the trimmed read-back to skip no-op PATCHes.
+        toolState.learningsSeed = (runContext.repoSettings.learnings ?? "").trim();
+        toolState.learningsReads = trackLearningsReads({
+          path: learningsPath,
+          body: runContext.repoSettings.learnings ?? "",
+          headings: runContext.repoSettings.learningsHeadings,
+        });
+        log.info(
+          `» learnings seeded at ${learningsPath} (existing=${runContext.repoSettings.learnings ? "yes" : "no"})`
+        );
+        const ctxForExit = toolContext;
+        onExitSignal(() => persistLearnings(ctxForExit));
+      } catch (err) {
+        log.warning(
+          `» learnings seed failed: ${err instanceof Error ? err.message : String(err)} — continuing without learnings file`
+        );
+      }
     }
 
     // on --xrepo runs, seed the org-level cross-repo learnings tmpfile too.
     // same lifecycle as repo learnings (read at startup, agent-editable,
     // persisted at end), but org-scoped and only present cross-repo.
-    if (payload.xrepo) {
+    if (payload.xrepo && !learningsWithheld(payload)) {
       try {
         const xrepoPath = await seedXrepoLearningsFile({
           tmpdir,
@@ -789,18 +914,17 @@ export async function main(): Promise<MainResult> {
 
     const instructions = resolveInstructions({
       payload,
-      repo: runContext.repo,
+      gitStatus: gitStatusSummary(),
+      repo,
       modes,
       agentId,
       outputSchema,
       signedCommits: runContext.repoSettings.signedCommits,
       repoIntelligence: runContext.repoSettings.repoIntelligence,
       learningsFilePath: toolState.learningsFilePath ?? null,
-      learningsHeadings: runContext.repoSettings.learningsHeadings,
       setupHookFailure: describeSetupFailure(setupHook.failure),
       xrepoBrief: runContext.repoSettings.xrepoBrief,
       xrepoLearningsFilePath: toolState.xrepoLearningsFilePath ?? null,
-      xrepoLearningsHeadings: runContext.repoSettings.xrepoLearningsHeadings,
     });
     // the prompt and the tool registry are decided in different files off
     // overlapping conditions; this is what stops them disagreeing silently.
@@ -928,8 +1052,21 @@ export async function main(): Promise<MainResult> {
       log.info("» inner activity safety net stood down — turn recovered");
     };
 
+    // timeout enforcement: default is 1 hour, but can be overridden via flags in the prompt:
+    // - --timeout=2h (or any duration like "--timeout=30m", "--timeout=1h30m") to set a custom timeout
+    // - --notimeout to disable timeout entirely
+    const runTimeout = resolveRunTimeout(payload.timeout);
+    if (runTimeout?.invalid) {
+      log.warning(`invalid timeout "${payload.timeout}" (use --notimeout to disable), using 1h`);
+    }
+    const deadlineAt = runTimeout && Date.now() + runTimeout.ms;
+
+    // last thing before the agent: the hooks `$git` runs from now on, including any setup installed
+    snapshotGitHooks(process.cwd());
+
     const agentPromise = agent.run({
       payload,
+      deadlineAt,
       resolvedModel,
       mcpServerUrl: mcpHttpServer.url,
       tmpdir,
@@ -945,11 +1082,14 @@ export async function main(): Promise<MainResult> {
       instructions,
       todoTracker,
       stopScript: runContext.repoSettings.stopScript,
+      outputRequired: outputSchema !== undefined,
       toolState,
+      adoptPostedReview: adoptPostedReview.bind(null, toolContext),
       apiToken: runContext.apiToken,
       onActivityTimeout: onInnerActivityTimeout,
       onTurnRecovered,
       onToolUse: (event) => {
+        recordLearningsRead(toolState, event);
         const wasTracked = recordDiffReadFromToolUse({
           state: primaryRepoState(toolState).diffCoverage,
           toolName: event.toolName,
@@ -972,35 +1112,29 @@ export async function main(): Promise<MainResult> {
     // only keeps node from treating a post-race rejection as unobserved.
     agentPromise.catch(() => {});
 
-    // timeout enforcement: default is 1 hour, but can be overridden via flags in the prompt:
-    // - --timeout=2h (or any duration like "--timeout=30m", "--timeout=1h30m") to set a custom timeout
-    // - --notimeout to disable timeout entirely
     let result: Awaited<typeof agentPromise>;
-    if (payload.timeout === TIMEOUT_DISABLED) {
-      result = await Promise.race([agentPromise, activityTimeout.promise]);
-    } else {
-      // resolveTimeoutMs rejects unparseable / zero / setTimeout-overflow inputs
-      // so a bad string can't silently resolve to an instant timeout. fall back
-      // to the 1h default with a warning — users who want runtime measured in
-      // weeks should use --notimeout.
-      const usable = resolveTimeoutMs(payload.timeout);
-      if (payload.timeout && usable === null) {
-        log.warning(`invalid timeout "${payload.timeout}" (use --notimeout to disable), using 1h`);
+    const timeoutError = new Error(`agent run timed out after ${runTimeout?.label}`);
+    let timeoutId: NodeJS.Timeout | undefined;
+    // never settles under --notimeout
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      if (deadlineAt !== undefined) {
+        timeoutId = setTimeout(() => reject(timeoutError), deadlineAt - Date.now());
       }
-      const timeoutMs = usable ?? 3600000;
-      const actualTimeout = usable !== null ? payload.timeout : "1h";
-      let timeoutId: NodeJS.Timeout | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => {
-          reject(new Error(`agent run timed out after ${actualTimeout}`));
-        }, timeoutMs);
-      });
-      timeoutPromise.catch(() => {}); // prevent unhandled rejection if agent wins race
-      try {
-        result = await Promise.race([agentPromise, timeoutPromise, activityTimeout.promise]);
-      } finally {
-        clearTimeout(timeoutId);
-      }
+    });
+    timeoutPromise.catch(() => {}); // prevent unhandled rejection if agent wins race
+    try {
+      result = await Promise.race([agentPromise, timeoutPromise, activityTimeout.promise]);
+    } catch (error) {
+      // the review is the run's deliverable, so a timer that fires after it posted only cut off
+      // reflection or wrap-up — failing the run would contradict the review on the PR (#1532).
+      if (error !== timeoutError) throw error;
+      await adoptPostedReview(toolContext);
+      if (!hasDeliveredReview(toolContext)) throw error;
+      log.warning(`» ${timeoutError.message} after the review was posted — finalizing as success`);
+      killTrackedChildren();
+      result = { success: true };
+    } finally {
+      clearTimeout(timeoutId);
     }
 
     // accumulate top-level agent usage
@@ -1009,7 +1143,7 @@ export async function main(): Promise<MainResult> {
     }
 
     // validate this before writing job summary to avoid masking the error
-    if (outputSchema && !toolState.output) {
+    if (result.success && outputSchema && !toolState.output) {
       throw new Error(
         "output_schema was provided but agent did not call set_output — structured output is required"
       );
@@ -1028,6 +1162,7 @@ export async function main(): Promise<MainResult> {
       toolContext,
       silent: payload.event.silent ?? false,
     });
+    await finalizeRunChecks(toolContext, { runSucceeded: outcome.success });
     succeeded = outcome.success;
     return outcome;
   } catch (error) {
@@ -1044,8 +1179,16 @@ export async function main(): Promise<MainResult> {
       repo: runContext.repo,
       agentDiagnostic: toolState.agentDiagnostic,
       routerActive: !!payload.proxyModel,
+      model: toolState.model,
+      credential: toolState.credential,
+      trial: toolState.modelClamped?.reason === "trial",
+      modelsCatalogFailure: getModelsCatalogFailure(),
     });
     await writeRunErrorOutputs({ rendered, toolState });
+    await reportUsageLimit(
+      { runId: runInfo.runId, apiToken: runContext.apiToken, toolState },
+      error
+    );
 
     // best-effort cleanup: review dispatch, summary persist, learnings persist.
     // a partial edit before the crash is still worth keeping.
@@ -1093,12 +1236,16 @@ export async function main(): Promise<MainResult> {
     // that returned AgentResult with success=false still report their partial
     // usage because the harness populates AgentUsage before returning.
     if (toolContext) {
-      const patch = aggregateUsage(toolState.usageEntries);
+      // an ask is paid by another credential, so it stays off the row a proxy key reconciles against
+      const patch = aggregateUsage(
+        toolState.usageEntries.filter((entry) => entry.agent !== "ask_model")
+      );
       // persist the resolved/effective model (what actually ran) so per-model
       // cost analytics don't have to parse the audit-only payload.
       if (toolState.model) patch.model = toolState.model;
       if (toolState.agent) patch.agent = toolState.agent;
       if (toolState.credential) patch.credential = toolState.credential;
+      logCodenavCalls(toolContext.tmpdir);
       patch.succeeded = succeeded;
       await patchWorkflowRunFields(toolContext, patch);
     }

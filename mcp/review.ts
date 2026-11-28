@@ -4,14 +4,15 @@ import * as yes from "yes";
 import { formatMcpToolRef } from "../external.ts";
 import { type CommentableLines, primaryRepoState } from "../toolState.ts";
 import { getApiUrl } from "../utils/apiUrl.ts";
-import { buildPullfrogFooter } from "../utils/buildPullfrogFooter.ts";
+import { buildPullfrogFooter, VERDICT_REFUSED_MARKER } from "../utils/buildPullfrogFooter.ts";
 import { log } from "../utils/cli.ts";
 import { countLinesInRanges, getDiffCoverageBreakdown } from "../utils/diffCoverage.ts";
 import { fixDoubleEscapedString } from "../utils/fixDoubleEscapedString.ts";
 import { isPullfrog } from "../utils/isPullfrog.ts";
 import { countOutstandingPullfrogThreads } from "../utils/outstandingThreads.ts";
 import { patchWorkflowRunFields } from "../utils/patchWorkflowRunFields.ts";
-import { deleteProgressComment } from "./comment.ts";
+import { deleteProgressComment, retireProgressCommentForReview } from "./comment.ts";
+import { assertOwnTarget } from "./currentObject.ts";
 import type { ToolContext } from "./server.ts";
 import { execute, getHttpStatus, tool } from "./shared.ts";
 
@@ -191,6 +192,7 @@ export async function approveAfterFix(ctx: ToolContext): Promise<void> {
     wouldApprove: true,
     sha: headSha,
     url: result.data.html_url,
+    refusedByGitHub: params.event === "APPROVE" && result.data.state === "COMMENTED",
   };
   log.info(`» auto-approved #${pullNumber} after fix run (review ${result.data.id})`);
 
@@ -387,6 +389,12 @@ export function isDegenerateReviewBody(body: string): boolean {
 export const MAX_CONSECUTIVE_NOOP_SUBMISSIONS = 4;
 
 /**
+ * refusals of an inline comment with no text before the tool drops it and posts the rest. models
+ * that kept their comments fixed them within 7 tries; one that never did resent ~450 times (#1728).
+ */
+export const MAX_EMPTY_COMMENT_REFUSALS = 8;
+
+/**
  * decide whether to skip a review submission before any network call.
  *
  * GitHub rejects `event: "COMMENT"` reviews with no body and no inline comments
@@ -450,9 +458,7 @@ export function formatDroppedCommentsNote(dropped: DroppedComment[]): string {
   const remainder = dropped.length - shown.length;
   if (remainder > 0) shown.push(`- …and ${remainder} more dropped comment(s) not shown`);
   return (
-    `\n\n---\n\n` +
-    `**Note:** ${dropped.length} inline comment(s) dropped because they did not anchor to lines inside the PR diff:\n` +
-    shown.join("\n")
+    `\n\n---\n\n` + `**Note:** ${dropped.length} inline comment(s) dropped:\n` + shown.join("\n")
   );
 }
 
@@ -507,7 +513,7 @@ export const CreatePullRequestReview = type({
       )
       .optional(),
     body: type.string
-      .describe("Explanatory comment text (optional if suggestion is provided)")
+      .describe("a string, required unless `suggestion` is a string. Explanatory comment text.")
       .optional(),
     // `null` means "no suggestion" — the shape models reach for when they are
     // filling every key of a schema. rejecting it re-emitted the whole review
@@ -553,10 +559,25 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
     parameters: CreatePullRequestReview,
     execute: execute(
       async ({ pull_number, body, approved, request_changes, commit_id, comments = [] }) => {
+        assertOwnTarget(ctx, pull_number);
         if (approved && request_changes) {
           throw new Error(
             "approved and request_changes are mutually exclusive — set at most one. an approval cannot also block."
           );
+        }
+        // `suggestion: ""` is a valid "delete these lines". without this GitHub 500s the submit
+        // with an empty message and the agent resends the same payload blind (#1628).
+        const emptyComments = comments.filter((c) => !c.body?.trim() && c.suggestion == null);
+        if (emptyComments.length > 0) {
+          ctx.toolState.emptyCommentRefusals += 1;
+          if (ctx.toolState.emptyCommentRefusals <= MAX_EMPTY_COMMENT_REFUSALS) {
+            const where = emptyComments.map((c) => `${c.path}:${c.line}`).join(", ");
+            throw new Error(
+              `inline comment(s) at ${where} have no \`body\` and no \`suggestion\`. each needs non-empty \`body\` text or a \`suggestion\`. nothing was posted; resend with the comment text filled in.`
+            );
+          }
+          log.info(`dropping ${emptyComments.length} inline comment(s) with no text`);
+          comments = comments.filter((c) => !emptyComments.includes(c));
         }
         if (body) body = fixDoubleEscapedString(body);
 
@@ -646,7 +667,8 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
           approved: approved ?? false,
           requestChanges: request_changes ?? false,
           body,
-          hasComments: comments.length > 0,
+          // a dropped comment still posts as the note naming it, which is what ends the resend loop.
+          hasComments: comments.length > 0 || emptyComments.length > 0,
           // a self-authored approve downgrades to COMMENT (GitHub blocks a
           // self-APPROVE), so treat it as non-binding here — an empty self-
           // approve is then skipped (the verdict is still recorded above)
@@ -746,14 +768,20 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
         // pre-validate inline comments against the current PR diff. drop any
         // comment that does not anchor to a line inside a hunk, rather than
         // letting GitHub 422 and sink the whole review.
-        let droppedComments: DroppedComment[] = [];
+        const droppedComments: DroppedComment[] = emptyComments.map((c) => ({
+          path: c.path,
+          line: c.line,
+          startLine: c.start_line ?? undefined,
+          side: c.side ?? "RIGHT",
+          reason: "no comment text",
+        }));
         if (reviewComments.length > 0) {
           const commentableMap = await buildCommentableMap(ctx, pull_number);
           const validation = validateInlineComments(reviewComments, commentableMap);
-          droppedComments = validation.dropped;
-          if (droppedComments.length > 0) {
+          droppedComments.push(...validation.dropped);
+          if (validation.dropped.length > 0) {
             log.info(
-              `dropping ${droppedComments.length}/${reviewComments.length} inline comment(s) that do not anchor to PR diff lines`
+              `dropping ${validation.dropped.length}/${reviewComments.length} inline comment(s) that do not anchor to PR diff lines`
             );
           }
           // always reassign so all-dropped reviews leave params.comments empty
@@ -802,7 +830,7 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
                 : createReviewWithStrandedRecovery(ctx, params),
             retry: (error, attempt) =>
               isTransientReviewError(error)
-                ? yes.delay(TRANSIENT_REVIEW_RETRY_DELAYS_MS, attempt)
+                ? yes.backoff(TRANSIENT_REVIEW_RETRY_DELAYS_MS, attempt)
                 : -1,
             name: "review submission",
           })();
@@ -861,39 +889,21 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
           throw new Error(`createReview returned invalid data: ${JSON.stringify(result.data)}`);
         }
         const reviewId = result.data.id;
-        const reviewNodeId = result.data.node_id;
-        // the verdict was recorded before submission (so it survives cleanup); now that
-        // the review exists, attach its url for the `Pullfrog` check's summary.
-        if (ctx.toolState.approval) ctx.toolState.approval.url = result.data.html_url;
         log.info(`» created review ${reviewId} on pull request #${pull_number}`);
+        const verdictRefused = event !== "COMMENT" && result.data.state === "COMMENTED";
+        if (verdictRefused && ctx.toolState.approval) {
+          ctx.toolState.approval.refusedByGitHub = true;
+        }
+        const verdictNote = verdictRefused
+          ? "GitHub refused this verdict and took the review as a comment. it is posted; do not resubmit."
+          : undefined;
 
         // reviewedSha = what the agent actually reviewed (checkout SHA), not the
         // submission anchor (current HEAD). this ensures postReviewCleanup dispatches
         // a follow-up if the agent doesn't handle new commits inline.
-        const actuallyReviewedSha = primary.checkoutSha ?? params.commit_id;
-        ctx.toolState.review = {
-          id: reviewId,
-          nodeId: reviewNodeId,
-          reviewedSha: actuallyReviewedSha,
-        };
-        // pin the approval verdict to the sha actually reviewed, so the
-        // pullfrog-approval check never anchors to a head the agent didn't
-        // review. the gate set a provisional checkoutSha, which is undefined
-        // for a review submitted without checkout_pr — without this, finalize
-        // would fall back to the (possibly moved) live head.
-        if (ctx.toolState.approval) ctx.toolState.approval.sha = actuallyReviewedSha;
-
-        ctx.toolState.wasUpdated = true;
-
-        // a submitted review obsoletes the progress comment — the review IS the
-        // durable artifact. owned here (not in main.ts) so cleanup is atomic with
-        // submission and survives any path out of the run (success, timeout,
-        // crash). deleteProgressComment sets progressComment = null, so a later
-        // report_progress call short-circuits to a no-op.
-        // best-effort: a cleanup failure must not turn a successful review into
-        // a tool-call failure visible to the agent.
-        await deleteProgressComment(ctx).catch((err) => {
-          log.debug(`progress comment cleanup after review failed: ${err}`);
+        await recordSubmittedReview(ctx, {
+          review: result.data,
+          reviewedSha: primary.checkoutSha ?? params.commit_id,
         });
 
         // detect commits pushed since checkout and guide the agent to review them
@@ -918,6 +928,7 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
             user: result.data.user?.login,
             submitted_at: result.data.submitted_at,
             droppedComments: droppedComments.length > 0 ? droppedComments : undefined,
+            verdictNote,
             newCommits: {
               from: fromSha,
               to: toSha,
@@ -937,6 +948,7 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
           user: result.data.user?.login,
           submitted_at: result.data.submitted_at,
           droppedComments: droppedComments.length > 0 ? droppedComments : undefined,
+          verdictNote,
         };
       }
     ),
@@ -1082,7 +1094,7 @@ export async function createReviewWithStrandedRecovery(
   params: RestEndpointMethodTypes["pulls"]["createReview"]["parameters"]
 ): Promise<Awaited<ReturnType<typeof ctx.octokit.rest.pulls.createReview>>> {
   try {
-    return await ctx.octokit.rest.pulls.createReview(params);
+    return await createReviewOrComment(ctx, params);
   } catch (err) {
     await clearStrandedPendingReview(ctx, {
       owner: params.owner,
@@ -1090,11 +1102,62 @@ export async function createReviewWithStrandedRecovery(
       pull_number: params.pull_number,
       originalErr: err,
     });
-    return await ctx.octokit.rest.pulls.createReview(params);
+    return await createReviewOrComment(ctx, params);
   }
 }
 
+async function createReviewOrComment(
+  ctx: ToolContext,
+  params: RestEndpointMethodTypes["pulls"]["createReview"]["parameters"]
+): Promise<Awaited<ReturnType<typeof ctx.octokit.rest.pulls.createReview>>> {
+  try {
+    return await ctx.octokit.rest.pulls.createReview(params);
+  } catch (err) {
+    if (!isVerdictRefused(err, params.event)) throw err;
+    log.info(`» GitHub refused ${params.event}; posting the review as a comment`);
+    return await ctx.octokit.rest.pulls.createReview({
+      ...params,
+      event: "COMMENT",
+      body: VERDICT_REFUSED_NOTE.trimStart(),
+    });
+  }
+}
+
+const VERDICT_REFUSED_NOTE = `\n\n> ℹ️ GitHub took this as a comment because it requires explicit repository access to approve or block a pull request here.${VERDICT_REFUSED_MARKER}`;
+
+function isVerdictRefused(err: unknown, event: string | undefined): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    event !== "COMMENT" &&
+    getHttpStatus(err) === 422 &&
+    message.includes("without explicit repository access")
+  );
+}
+
+/**
+ * a repository can limit approving and blocking reviews to users with explicit access, a stable
+ * setting GitHub enforces with a 422 on every such verdict. the review goes out as a comment
+ * instead of leaving the agent to retry, and the marker stops later runs asking again (#1644).
+ */
 export async function createAndSubmitWithFooter(
+  ctx: ToolContext,
+  params: RestEndpointMethodTypes["pulls"]["createReview"]["parameters"],
+  opts: FooterOpts
+): Promise<Awaited<ReturnType<typeof ctx.octokit.rest.pulls.submitReview>>> {
+  try {
+    return await publishDraftReview(ctx, params, opts);
+  } catch (err) {
+    if (!isVerdictRefused(err, params.event)) throw err;
+    log.info(`» GitHub refused ${params.event}; posting the review as a comment`);
+    return await publishDraftReview(
+      ctx,
+      { ...params, event: "COMMENT" },
+      { ...opts, body: opts.body + VERDICT_REFUSED_NOTE }
+    );
+  }
+}
+
+async function publishDraftReview(
   ctx: ToolContext,
   params: RestEndpointMethodTypes["pulls"]["createReview"]["parameters"],
   opts: FooterOpts
@@ -1176,6 +1239,24 @@ export async function createAndSubmitWithFooter(
       });
       log.debug(`» deleted leftover pending review ${pending.data.id} after failure`);
     } catch (cleanupErr) {
+      // only one of submit and delete can win on a draft: a 422 here means the submit
+      // published it despite its own error (a 5xx after ~11s), so adopt it (#1487).
+      if (getHttpStatus(cleanupErr) === 422) {
+        const posted = await ctx.octokit.rest.pulls
+          .getReview({
+            owner: params.owner,
+            repo: params.repo,
+            pull_number: params.pull_number,
+            review_id: pending.data.id,
+          })
+          .catch(() => undefined);
+        if (posted && posted.data.state !== "PENDING") {
+          log.info(
+            `» review ${pending.data.id} was published despite the submit error; adopting it`
+          );
+          return posted;
+        }
+      }
       log.debug(
         `» failed to delete pending review ${pending.data.id}: ${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}`
       );
@@ -1184,13 +1265,95 @@ export async function createAndSubmitWithFooter(
   }
 }
 
+/** what a review on the PR settles for this run, whichever path posted it. */
+async function recordSubmittedReview(
+  ctx: ToolContext,
+  params: {
+    review: { id: number; node_id: string; html_url: string };
+    reviewedSha: string | undefined;
+  }
+): Promise<void> {
+  ctx.toolState.review = {
+    id: params.review.id,
+    nodeId: params.review.node_id,
+    reviewedSha: params.reviewedSha,
+  };
+  if (ctx.toolState.approval) {
+    // the verdict was recorded before submission (so it survives cleanup); now that
+    // the review exists, attach its url for the `Pullfrog` check's summary.
+    ctx.toolState.approval.url = params.review.html_url;
+    // pin the approval verdict to the sha actually reviewed, so the
+    // pullfrog-approval check never anchors to a head the agent didn't
+    // review. the gate set a provisional checkoutSha, which is undefined
+    // for a review submitted without checkout_pr — without this, finalize
+    // would fall back to the (possibly moved) live head.
+    ctx.toolState.approval.sha = params.reviewedSha;
+  }
+
+  ctx.toolState.wasUpdated = true;
+
+  // a submitted review obsoletes the progress comment — the review IS the
+  // durable artifact. owned here (not in main.ts) so cleanup is atomic with
+  // submission and survives any path out of the run (success, timeout,
+  // crash). deleting closes progressComment, so a later report_progress
+  // call short-circuits to a no-op; on an issue target the comment instead
+  // survives with a link to the review, and report_progress may replace it.
+  // best-effort: a cleanup failure must not turn a successful review into
+  // a tool-call failure visible to the agent.
+  await retireProgressCommentForReview(ctx, params.review.html_url).catch((err) => {
+    log.debug(`progress comment cleanup after review failed: ${err}`);
+  });
+}
+
+/**
+ * adopt a review this run published without `create_pull_request_review` recording it, so
+ * the post-run gates and the push dedup read what is on the PR. an agent falls back to `gh`
+ * when GitHub 5xxes the tool, and the gate then demanded a second review or failed the run
+ * (pullfrog/pullfrog#127). `gh` anchors to the live head, so a push mid-run leaves the review
+ * on a later commit than the checkout: time, not commit, says it is this run's.
+ * a failed read leaves the gate as it was: GitHub may still be down.
+ */
+export async function adoptPostedReview(ctx: ToolContext): Promise<void> {
+  const mode = ctx.toolState.selectedMode;
+  if ((mode !== "Review" && mode !== "IncrementalReview") || ctx.toolState.review) return;
+  const primary = primaryRepoState(ctx.toolState);
+  if (!primary.issueNumber) return;
+  const reviews = await ctx.octokit
+    .paginate(ctx.octokit.rest.pulls.listReviews, {
+      owner: ctx.repo.owner,
+      repo: ctx.repo.name,
+      pull_number: primary.issueNumber,
+      per_page: 100,
+      request: { signal: AbortSignal.timeout(10_000) },
+    })
+    .catch((err: unknown) => {
+      log.info(`» could not check the PR for a posted review: ${err}`);
+      return [];
+    });
+  const posted = reviews.findLast(
+    (review) =>
+      isPullfrog(review.user?.login) &&
+      review.state !== "PENDING" &&
+      new Date(review.submitted_at ?? 0).getTime() >= ctx.toolState.startedAt
+  );
+  if (!posted) return;
+  log.info(`» adopting review ${posted.id}, posted without create_pull_request_review`);
+  await recordSubmittedReview(ctx, {
+    review: posted,
+    reviewedSha: primary.checkoutSha ?? posted.commit_id ?? undefined,
+  });
+}
+
 /**
  * report the review node ID so the WorkflowRun is marked as "review submitted".
  * exported for use in main.ts post-agent cleanup.
  */
 export async function reportReviewNodeId(
   ctx: ToolContext,
-  params: { nodeId: string }
+  params: { nodeId: string; reviewedSha: string | undefined }
 ): Promise<void> {
-  await patchWorkflowRunFields(ctx, { reviewNodeId: params.nodeId });
+  await patchWorkflowRunFields(ctx, {
+    reviewNodeId: params.nodeId,
+    reviewedCommitSha: params.reviewedSha,
+  });
 }

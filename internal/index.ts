@@ -22,6 +22,7 @@ export type {
   PayloadRouting,
   ProviderConfig,
   PushPermission,
+  Rollout,
   RouterSource,
   RouterTier,
   ShellPermission,
@@ -52,6 +53,7 @@ export {
   isEffortPosition,
   isOssAllowedModel,
   isRouterTier,
+  KEYLESS_AUTH_ENV,
   ladderRungs,
   modelAliases,
   modelHasStoredAuth,
@@ -60,6 +62,7 @@ export {
   OSS_RECOMMENDED_MODEL,
   offeredRungs,
   ossFundedModelNames,
+  PROVIDER_GATEWAY_HEADERS_ENV,
   PROVIDER_GATEWAY_URL_ENV,
   parseEffortPosition,
   parseModel,
@@ -81,10 +84,31 @@ export {
   rungLabel,
   rungPosition,
   SUBSIDY_RUNG,
+  smartModels,
+  TRIAL_FUNDED_USD_LIMIT,
 } from "../external.ts";
+export {
+  bundledProviders,
+  installProviders,
+  isOpenAICompatibleSetName,
+  OPENAI_COMPATIBLE_PROVIDER,
+  openAICompatibleEnv,
+  openAICompatibleSetAlias,
+  openAICompatibleSetName,
+  openAICompatibleSetOf,
+  openAICompatibleSets,
+  parseCustomHeaders,
+  stripProviderPrefix,
+} from "../models.ts";
 export type { Mode } from "../modes.ts";
 export { modes } from "../modes.ts";
-export { type CommercialRefusal, commercialPaywallBody } from "../utils/billingErrors.ts";
+export {
+  type CommercialRefusal,
+  commercialPaywallBody,
+  GRACE_DAYS,
+  graceNoticeBody,
+  TEAM_PRICE_CENTS,
+} from "../utils/billingErrors.ts";
 export type {
   BuildPullfrogFooterParams,
   WorkflowRunFooterInfo,
@@ -94,6 +118,7 @@ export {
   KATAK_DIVIDER,
   stripExistingFooter,
 } from "../utils/buildPullfrogFooter.ts";
+export { type CallableModel, callableModels } from "../utils/callableModels.ts";
 export type { CodexAuthBody } from "../utils/codexOAuth.ts";
 export {
   decodeJwtExpMs,
@@ -104,10 +129,13 @@ export {
 } from "../utils/codexOAuth.ts";
 export type { CredentialVerdict } from "../utils/credentialCheck.ts";
 export { isCredentialProbeable, verifyCredential } from "../utils/credentialCheck.ts";
+export { renderFailure } from "../utils/failureBody.ts";
+export { GENERATED } from "../utils/generatedFiles.ts";
 export type { ResourceUsage, UsageSummary } from "../utils/github.ts";
-export { isPullfrog } from "../utils/isPullfrog.ts";
+export { isBotLogin, isPullfrog, mentionableText } from "../utils/isPullfrog.ts";
 export {
   isLeapingIntoActionCommentBody,
+  isLiveChecklistCommentBody,
   LEAPING_INTO_ACTION_PREFIX,
 } from "../utils/leapingComment.ts";
 export { MAX_LEARNINGS_LENGTH, truncateAtLineBoundary } from "../utils/learningsTruncate.ts";
@@ -125,6 +153,7 @@ export {
 } from "../utils/progressComment.ts";
 export { PROVIDER_DASHBOARDS, type ProviderDashboard } from "../utils/providerDashboards.ts";
 export { detectProviderError } from "../utils/providerErrors.ts";
+export { applyPublishedCatalogs, fetchPublishedCatalogs } from "../utils/publishedCatalogs.ts";
 export type {
   RunStatusCheckConclusion,
   RunStatusCheckOctokit,
@@ -136,17 +165,20 @@ export {
   RUN_STATUS_CHECK_NAME,
   runStatusCheckNeedsFinalizing,
 } from "../utils/runStatusCheck.ts";
+export { isUnsendableSecret } from "../utils/secrets.ts";
 export * from "../utils/subscriptionCredentials.ts";
 export {
   probeSubscription,
   SubscriptionCredentialError,
   subscriptionIdentity,
 } from "../utils/subscriptionProbe.ts";
+export { getThumbsUpCommentIds } from "../utils/thumbsUp.ts";
 export {
   isValidTimeString,
   parseTimeString,
   TIMEOUT_DISABLED,
 } from "../utils/time.ts";
+export { getHarnessPins } from "../utils/version.ts";
 export type { XaiAuthBody } from "../utils/xaiOAuth.ts";
 export {
   parseXaiAuthBody,

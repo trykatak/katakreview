@@ -12,6 +12,9 @@
  * edit rather than an orchestrator edit (see wiki/main.md).
  */
 
+import { renderFailure } from "./failureBody.ts";
+import { orgProvidersUrl } from "./consoleUrl.ts";
+
 /**
  * Billing-layer error surfaced from `/api/proxy-token` as a 402. User-actionable,
  * distinct from TransientError (503 / transient sync issue) so the job
@@ -53,20 +56,26 @@ export class BillingError extends Error {
  * GH Actions apply whatever retry policy the workflow has configured.
  */
 export class TransientError extends Error {
-  constructor(message: string) {
+  /** the customer-facing follow-up to `message`, which is the headline. */
+  detail: string;
+
+  constructor(
+    message: string,
+    detail = "This is on our side, and nothing was billed. The next run should succeed; if it keeps failing, contact your katak operator."
+  ) {
     super(message);
     this.name = "TransientError";
+    this.detail = detail;
   }
 }
 
 /**
- * Deep link into the billing section of the failing account's console. Since
- * the billing + model-costs cards were merged into one `#billing` section,
- * every billing CTA points here. `owner` is the GitHub login of the repo's
- * account, the org or user that pays for this repo's runs.
+ * Deep link into the failing account's provider-keys page (SELFHOST (katak):
+ * the katak console's `/orgs/<owner>/providers`). `owner` is the GitHub login
+ * of the repo's account, the org or user that pays for this repo's runs.
  */
 function billingConsoleUrl(owner: string): string {
-  return `https://pullfrog.com/console/${encodeURIComponent(owner)}#billing`;
+  return orgProvidersUrl(owner);
 }
 
 /**
@@ -78,6 +87,38 @@ function billingConsoleUrl(owner: string): string {
  * dunning.
  */
 export type CommercialRefusal = "commercial" | "subscription_ended" | "subscription_unpaid";
+
+/**
+ * flat Pro price, $30/month per account — same price for both account types.
+ * defined here, not in the server's billing module, so the paywall copy quotes
+ * the price Stripe charges.
+ */
+export const TEAM_PRICE_CENTS = 3000;
+/** post-trial grace window: keeps reviewing before the telegraphed pause. */
+export const GRACE_DAYS = 7;
+
+const ORGANIZATION_PLAN = `The Organization plan is $${TEAM_PRICE_CENTS / 100}/month for unlimited runs and unlimited members.`;
+
+/**
+ * the one-time notice a run posts on its PR or issue during the grace week, so the
+ * people using Pullfrog see the pause coming, not only the contact the emails reach.
+ */
+export function graceNoticeBody(params: {
+  ownerLogin: string;
+  pausesAt: Date;
+  url: string;
+}): string {
+  const date = params.pausesAt.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  return [
+    `**Pullfrog's free trial for ${params.ownerLogin} has ended.**`,
+    "",
+    `Pullfrog keeps running on private repos through ${date}, then pauses. An org owner can [subscribe](${params.url}) to keep it running. ${ORGANIZATION_PLAN}`,
+  ].join("\n");
+}
 
 /**
  * Canonical paused-run paywall body (billing model v2). Single source of truth so
@@ -92,16 +133,17 @@ export function commercialPaywallBody(params: {
   url: string;
   freshReply?: boolean | undefined;
 }): string {
-  let action: string;
+  const resume = "to resume private-repo runs.";
+  let detail: string;
   switch (params.reason) {
     case "commercial":
-      action = "upgrade";
+      detail = `The free trial and its ${GRACE_DAYS}-day grace period have ended. An org owner can [upgrade](${params.url}) ${resume} ${ORGANIZATION_PLAN}`;
       break;
     case "subscription_ended":
-      action = "resubscribe";
+      detail = `The subscription has ended. An org owner can [resubscribe](${params.url}) ${resume} ${ORGANIZATION_PLAN}`;
       break;
     case "subscription_unpaid":
-      action = "update billing";
+      detail = `The latest subscription payment failed. An org owner can [update billing](${params.url}) ${resume}`;
       break;
     default:
       return params.reason satisfies never;
@@ -109,14 +151,14 @@ export function commercialPaywallBody(params: {
   return [
     `**Pullfrog is ${params.freshReply ? "still paused" : "paused"} for ${params.ownerLogin}.**`,
     "",
-    `An org owner can [${action}](${params.url}) to resume private-repo runs.`,
+    detail,
   ].join("\n");
 }
 
 /**
  * commercial-gate copy for action runs, linked to the account billing card.
  *
- * if this fires on a `pullfrog/preview-*` repo it is an infrastructure bug, not
+ * if this fires on a `PullfrogDev/preview-*` repo it is an infrastructure bug, not
  * a billing state — those repos have no real billing state to refuse. the
  * original cause was the gate comparing the subscription's originating host
  * with strict equality, which no preview could satisfy against a cloned
@@ -166,44 +208,41 @@ export function formatCommercialGateSummary(params: {
  *     or amount below threshold). Direct them to top up or enable auto-reload.
  */
 export function formatBillingErrorSummary(error: BillingError, owner: string): string {
+  const billing = { label: "Add credit", url: billingConsoleUrl(owner) };
   if (error.code === "router_requires_card") {
-    return [
-      "**Your Pullfrog Router balance is empty.**",
-      "",
-      "Add a card to top up your Router balance, or bring your own key. Router usage is billed at provider cost with no platform markup.",
-      "",
-      `[Add a card to top up →](${billingConsoleUrl(owner)}) · [Bring your own key →](${billingConsoleUrl(owner)})`,
-    ].join("\n");
+    return renderFailure({
+      headline: "Your Pullfrog Router balance is empty.",
+      detail:
+        "Add a card to top it up, or connect your own provider key. Router usage is billed at provider cost with no markup.",
+      links: [{ label: "Billing and providers", url: billingConsoleUrl(owner) }],
+    });
   }
 
   if (error.code === "router_balance_exhausted") {
-    return [
-      "**Your Pullfrog Router balance is exhausted.**",
-      "",
-      "You have a payment method on file but auto-reload is disabled, so runs paused once your balance went past the overdraft buffer.",
-      "",
-      `[Top up balance →](${billingConsoleUrl(owner)}) · [Enable auto-reload →](${billingConsoleUrl(owner)})`,
-    ].join("\n");
+    return renderFailure({
+      headline: "Your Pullfrog Router balance is used up.",
+      detail:
+        "Auto-reload is off, so runs paused once the balance passed its overdraft buffer. Add credit or turn on auto-reload.",
+      links: [billing],
+    });
   }
 
   if (error.code === "router_keylimit_exhausted") {
-    return [
-      "**This run was cut short: your Pullfrog Router balance ran out mid-run.**",
-      "",
-      "OpenRouter stopped the agent because the per-run budget was exhausted. Your wallet is now negative; top up or enable auto-reload to keep runs flowing.",
-      "",
-      `[Top up balance →](${billingConsoleUrl(owner)}) · [Enable auto-reload →](${billingConsoleUrl(owner)})`,
-    ].join("\n");
+    return renderFailure({
+      headline: "Your Pullfrog Router balance ran out partway through this run.",
+      detail: "Add credit or turn on auto-reload to keep runs going.",
+      links: [billing],
+    });
   }
 
   if (error.code === "router_monthly_limit") {
-    return [
-      "**Pullfrog Router is out of credit, and the monthly spend limit blocks the next auto-reload.**",
-      "",
-      "Top up by hand, ask your admin to raise the cap, or wait for it to reset at 00:00 UTC on the 1st.",
-      "",
-      `[Top up balance →](${billingConsoleUrl(owner)}) · [Adjust limit →](${billingConsoleUrl(owner)})`,
-    ].join("\n");
+    return renderFailure({
+      headline:
+        "Your Pullfrog Router balance is empty, and the monthly spend limit blocks the next auto-reload.",
+      detail:
+        "Add credit by hand, ask an org owner to raise the limit, or wait for it to reset at 00:00 UTC on the 1st.",
+      links: [billing],
+    });
   }
 
   // billing model v2 org commercial gate: the org's Team trial wound down to a
@@ -234,45 +273,35 @@ export function formatBillingErrorSummary(error: BillingError, owner: string): s
 
   if (error.needsReauthentication) {
     const code = error.declineCode ?? "authentication_required";
-    return [
-      `**Your card issuer requires 3D Secure on every charge** (\`${code}\`).`,
-      "",
-      "Pullfrog can't complete a 3DS challenge from inside a workflow. Top up your Router balance once in Stripe Checkout, subsequent runs draw from the prepaid balance without re-triggering 3DS.",
-      "",
-      `[Top up balance →](${billingConsoleUrl(owner)})`,
-    ].join("\n");
+    return renderFailure({
+      headline: `Your card issuer requires 3D Secure on every charge (\`${code}\`).`,
+      detail:
+        "Pullfrog can't complete a 3D Secure check from inside a workflow. Add credit once by hand, and later runs draw on that balance without another check.",
+      links: [billing],
+    });
   }
 
   if (error.declineCode) {
-    return [
-      `**Your card was declined** (\`${error.declineCode}\`).`,
-      "",
-      "Update your payment method and Pullfrog will retry on the next run.",
-      "",
-      `[Update payment method →](${billingConsoleUrl(owner)})`,
-    ].join("\n");
+    return renderFailure({
+      headline: `Your card was declined (\`${error.declineCode}\`).`,
+      detail: "Update your payment method, and Pullfrog will retry on the next run.",
+      links: [{ label: "Update payment method", url: billingConsoleUrl(owner) }],
+    });
   }
 
-  return [
-    "**Your Pullfrog balance is empty.**",
-    "",
-    "Top up your balance or enable auto-reload to keep runs flowing.",
-    "",
-    `[Manage billing →](${billingConsoleUrl(owner)})`,
-  ].join("\n");
+  return renderFailure({
+    headline: "Your Pullfrog balance is empty.",
+    detail: "Add credit or turn on auto-reload to keep runs going.",
+    links: [billing],
+  });
 }
 
 /**
  * Render a TransientError as user-facing markdown. Distinct framing from
  * BillingError so the user doesn't read an alarm and assume their card
- * failed, this branch is "our fault, retry shortly", not theirs.
+ * failed, this branch is "our fault, retry shortly", not theirs. Both parts are
+ * ours and customer-ready; the server's own wording goes to the log.
  */
-export function formatTransientErrorSummary(error: TransientError, owner: string): string {
-  return [
-    "**Pullfrog billing is temporarily unavailable.**",
-    "",
-    error.message,
-    "",
-    `Usually transient; the next dispatch should succeed. If it persists, check [status.pullfrog.com](https://status.pullfrog.com) or [your console](${billingConsoleUrl(owner)}).`,
-  ].join("\n");
+export function formatTransientErrorSummary(error: TransientError): string {
+  return renderFailure({ headline: error.message, detail: error.detail });
 }

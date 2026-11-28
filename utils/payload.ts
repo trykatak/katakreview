@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import * as core from "@actions/core";
 import { type } from "arktype";
-import { type AuthorPermission, type PayloadEvent, parseEffortPosition } from "../external.ts";
+import {
+  type AuthorPermission,
+  type PayloadEvent,
+  parseEffortPosition,
+  type Rollout,
+} from "../external.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { log } from "./cli.ts";
 import { isPullfrog } from "./isPullfrog.ts";
@@ -47,6 +52,7 @@ export const JsonPayload = type({
     workload: "number",
     source: "'jev' | 'scorer' | 'heuristic' | 'fixed'",
     rationale: "string",
+    "model?": "string | undefined",
   }).or("undefined"),
   "effort?": "number | string | undefined",
   "debug?": "boolean | undefined",
@@ -77,8 +83,10 @@ export const JsonPayload = type({
   // against a newer action across a rolling deploy.
   "checkRun?": type({ id: "string" }).or("undefined"),
   "generateSummary?": "boolean | undefined",
-  // optional so a payload from a pre-canary server build still parses against a
-  // newer action across a rolling deploy.
+  "rollouts?": "string[] | undefined",
+  // KATAK SELFHOST: see `WriteablePayload.codexArm` in external.ts — the
+  // dispatcher's Codex-subscription flag, bridged into the codex grant in
+  // main.ts until the run-context endpoint (LUPI-46) exists.
   "codexArm?": "boolean | undefined",
 });
 
@@ -89,6 +97,20 @@ const COLLABORATOR_PERMISSIONS: AuthorPermission[] = ["admin", "maintain", "writ
 function isCollaborator(event: PayloadEvent): boolean {
   const perm = event.authorPermission;
   return perm !== undefined && COLLABORATOR_PERMISSIONS.includes(perm);
+}
+
+/**
+ * a run steered by someone resolved as unable to push here. an absent permission
+ * is a run no outside author steers (CI fix, a review bot on Pullfrog's own PR).
+ */
+export function isOutsideAuthor(event: PayloadEvent): boolean {
+  return event.authorPermission !== undefined && !isCollaborator(event);
+}
+
+/** a run on an issue or PR opened by someone who cannot push here, whoever triggered it */
+export function isOutsideThread(event: PayloadEvent): boolean {
+  const perm = event.threadAuthorPermission;
+  return perm !== undefined && !COLLABORATOR_PERMISSIONS.includes(perm);
 }
 
 // inputs schema - action inputs from core.getInput()
@@ -373,6 +395,13 @@ export function resolvePayload(
     resolvedShell = "restricted";
   }
 
+  // a run steered by someone who cannot push here does not push for them. an
+  // absent permission is a run no outside author steers (CI fix, a review bot on
+  // Pullfrog's own PR), so only a resolved non-collaborator role clamps.
+  const push = isOutsideAuthor(event)
+    ? "disabled"
+    : (inputs.push ?? repoSettings.push ?? "restricted");
+
   // build payload - precedence: inputs > repoSettings > fallbacks
   // note: modes are NOT in payload - they come from repoSettings in main()
   return {
@@ -401,11 +430,24 @@ export function resolvePayload(
     progressComment: jsonPayload?.progressComment,
     checkRun: jsonPayload?.checkRun,
     generateSummary: jsonPayload?.generateSummary,
+    rollouts: jsonPayload?.rollouts,
+    // KATAK SELFHOST: the dispatcher's Codex-subscription flag, bridged into the
+    // codex grant in main.ts (see `codexGranted` in utils/agent.ts, LUPI-46).
     codexArm: jsonPayload?.codexArm,
+    // the `codenav` rollout, which `PULLFROG_CODENAV=1|0` forces either way for e2e runs. never
+    // without a shell to run it in
+    codenav:
+      resolvedShell !== "disabled" &&
+      (process.env.PULLFROG_CODENAV
+        ? process.env.PULLFROG_CODENAV === "1"
+        : (jsonPayload?.rollouts ?? []).includes("codenav" satisfies Rollout)),
 
     // permissions: inputs > repoSettings > fallbacks
-    push: inputs.push ?? repoSettings.push ?? "restricted",
+    push,
     shell: resolvedShell,
+    // main.ts sets this when the runner can't sandbox commands, which turns `shell` off whatever the
+    // setting says, so the prompt can tell that apart from a repo that chose `disabled`
+    shellUnsandboxable: false,
 
     // the `pullfrog` run-lifecycle check. ON by default — the whole point is that a PR
     // shows whether Pullfrog is running without anyone having to opt in. the workflow

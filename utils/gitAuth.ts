@@ -13,17 +13,28 @@
  * see wiki/askpass.md for full security documentation.
  */
 
-import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
+import { AGENT_BIN_DIR_RELPATH } from "../agents/nativeFsDenies.ts";
 import { log } from "./cli.ts";
 import type { GitAuthServer } from "./gitAuthServer.ts";
+import { confineGit, realGit } from "./pathSandbox.ts";
+import { CHECKOUT_MOVED, checkoutMoved, resolveRepoRoot } from "./sandbox.ts";
 import { filterEnv } from "./secrets.ts";
 import { $ } from "./shell.ts";
 import { spawn } from "./subprocess.ts";
 
 type SafeGitSubcommand = "fetch" | "push";
+
+/**
+ * env for git that rewrites the working tree. it runs with no credentials, so an LFS
+ * smudge that has to download dies mid-checkout and leaves dirt every retry refuses on
+ * (#1519); write the pointer instead, as `actions/checkout`'s default `lfs: false` does.
+ */
+export const WORKING_TREE_GIT_ENV = { GIT_LFS_SKIP_SMUDGE: "1" };
+
+const SLOW_FETCH_SECONDS = 30;
 
 type GitAuthOptions = {
   token: string;
@@ -34,6 +45,9 @@ type GitAuthOptions = {
    */
   refreshGitToken?: ((stale: string) => Promise<string>) | undefined;
   signal?: AbortSignal | undefined;
+  input?: string | undefined;
+  /** `key=value` for `-c`, placed before the pinned security flags so a pin always wins. */
+  config?: string[] | undefined;
 };
 
 /**
@@ -76,11 +90,18 @@ function hashFile(path: string): string {
  * caught by verifyGitBinary() before each authenticated call.
  */
 export function resolveGit(): void {
-  const whichPath = execSync("which git", { encoding: "utf-8" }).trim();
-  const resolvedPath = realpathSync(whichPath);
+  const resolvedPath = realGit();
   const sha256 = hashFile(resolvedPath);
   gitBinary = { path: resolvedPath, sha256 };
   log.debug(`» git binary: ${resolvedPath} (sha256: ${sha256.slice(0, 12)}...)`);
+}
+
+/**
+ * the tamper-checked git for a call that cannot go through the sandbox. a process that
+ * never ran `resolveGit` (a unit test, the local CLI) has no agent to defend against.
+ */
+export function trustedGit(): string {
+  return gitBinary ? verifyGitBinary() : "git";
 }
 
 function verifyGitBinary(): string {
@@ -99,43 +120,60 @@ function verifyGitBinary(): string {
 
 // --- hooks isolation ---
 
-const hooksDirCache = new Map<string, string>();
+/** `$git`'s copy of each checkout's hooks, keyed by `checkoutKey`. */
+const hookSnapshots = new Map<string, string>();
+let snapshotCount = 0;
 
 /**
- * resolve the repo's REAL hooks dir (`<git-common-dir>/hooks`) so every
- * authenticated `$git()` call can pin `core.hooksPath` to it.
+ * copy the repo's REAL hooks dir (`<git-common-dir>/hooks`) so every
+ * authenticated `$git()` call can pin `core.hooksPath` to the copy.
  *
  * a `pre-push` hook fires inside `$git push` while GIT_ASKPASS is live, so an
  * agent-controlled hook would receive the installation token (the token isn't
  * in env, but a hook can ask the loopback auth server for it just like git
  * does — and the replay trap only catches use after the call returns). the
- * agent can't write the real `.git/hooks` (RO bind-mount in the shell sandbox +
- * native-tool `.git` write deny), but it CAN redirect `core.hooksPath` to a dir
- * it controls via `~/.gitconfig`, husky's tracked `.husky/`, or repo
- * `.git/config`. pinning `core.hooksPath` on the command line (highest config
- * precedence) ignores every such redirect while still firing legit hooks in the
- * sealed `.git/hooks` — notably git-lfs `pre-push`, which is why we pin to the
- * dir rather than `/dev/null` (empty/`/dev/null` disables ALL hooks and breaks
- * LFS).
+ * agent can redirect `core.hooksPath` to a dir it controls via `~/.gitconfig`,
+ * husky's tracked `.husky/`, or repo `.git/config`. pinning `core.hooksPath`
+ * on the command line (highest config precedence) ignores every such redirect
+ * while still firing legit hooks — notably git-lfs `pre-push`, which is why we
+ * pin to the dir rather than `/dev/null` (empty/`/dev/null` disables ALL hooks
+ * and breaks LFS).
+ *
+ * the pin goes to a copy because the MCP git tool writes `.git` itself
+ * (`git add --chmod=+x f && git checkout-index --prefix=.git/hooks/ f` plants
+ * an executable hook). main.ts copies the main checkout's just before the agent
+ * starts, into agent-bin, which nothing the agent runs can write; a cross-repo
+ * checkout's are copied on the first fetch, which xrepo.ts makes before the
+ * agent can reach it. outside a run (no tmpdir) the real dir is returned.
  *
  * derived from `--git-common-dir`, which is structural and NOT influenced by
  * `core.hooksPath` (unlike `--git-path hooks`, which honors the override).
- * memoized per cwd.
  *
  * runs the tamper-verified git binary (the value it returns becomes the pinned
  * `core.hooksPath`, so resolving `git` from PATH here would let a substituted
  * binary choose the hooks dir and reopen the very hole this pin closes).
  */
-function resolveHooksDir(cwd: string, gitPath: string): string {
-  const cached = hooksDirCache.get(cwd);
-  if (cached) return cached;
-  const commonDir = $(gitPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+export function snapshotGitHooks(cwd: string): string {
+  const commonDir = $(trustedGit(), ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     cwd,
     log: false,
   }).trim();
   const hooksDir = join(commonDir, "hooks");
-  hooksDirCache.set(cwd, hooksDir);
-  return hooksDir;
+  const tempDir = process.env.KATAK_TEMP_DIR;
+  if (!tempDir) return hooksDir;
+  const snapshot = join(tempDir, AGENT_BIN_DIR_RELPATH, "git-hooks", String(snapshotCount++));
+  mkdirSync(snapshot, { recursive: true });
+  if (existsSync(hooksDir)) cpSync(hooksDir, snapshot, { recursive: true, dereference: true });
+  hookSnapshots.set(checkoutKey(cwd), snapshot);
+  return snapshot;
+}
+
+/** the main checkout is one key, whichever of its directories a call runs in. */
+function checkoutKey(cwd: string): string {
+  const root = realpathSync(resolveRepoRoot());
+  const dir = realpathSync(cwd);
+  const rel = relative(root, dir);
+  return rel.startsWith("..") || isAbsolute(rel) ? dir : root;
 }
 
 // --- auth server ---
@@ -170,6 +208,7 @@ export async function $git(
   args: string[],
   options: GitAuthOptions
 ): Promise<GitResult> {
+  if (checkoutMoved()) throw new Error(CHECKOUT_MOVED);
   const gitPath = verifyGitBinary();
 
   if (!authServer) {
@@ -177,16 +216,19 @@ export async function $git(
   }
 
   const cwd = options.cwd ?? process.cwd();
+  const hooksDir = hookSnapshots.get(checkoutKey(cwd)) ?? snapshotGitHooks(cwd);
 
   const code = authServer.register(options.token);
   const scriptPath = authServer.writeAskpassScript(code);
 
   // -c flags override local .git/config — defense-in-depth against
   // agent-set config that could spawn subprocesses before ASKPASS runs.
-  // core.hooksPath is pinned to the repo's real hooks dir so an
-  // agent-redirected hooksPath (~/.gitconfig, husky, .git/config) can't run
-  // attacker code with the token live — see resolveHooksDir.
+  // core.hooksPath is pinned to a copy of the repo's hooks dir so an
+  // agent-redirected hooksPath (~/.gitconfig, husky, .git/config) or an
+  // agent-planted hook can't run attacker code with the token live — see
+  // snapshotGitHooks.
   const fullArgs = [
+    ...(options.config ?? []).flatMap((entry) => ["-c", entry]),
     "-c",
     "core.fsmonitor=false",
     "-c",
@@ -196,31 +238,47 @@ export async function $git(
     "-c",
     "core.sshCommand=ssh",
     "-c",
-    `core.hooksPath=${resolveHooksDir(cwd, gitPath)}`,
+    `core.hooksPath=${hooksDir}`,
     subcommand,
     ...args,
   ];
 
   log.debug(`git ${fullArgs.join(" ")}`);
 
+  const env = {
+    ...filterEnv(),
+    GIT_ASKPASS: scriptPath,
+    GIT_TERMINAL_PROMPT: "0",
+    // blocks env-based git config injection from outer processes.
+    // GIT_CONFIG_COUNT=0 blocks the newer KEY_n/VALUE_n mechanism.
+    // GIT_CONFIG_PARAMETERS="" clears the legacy quoted-list mechanism.
+    // both are needed — they are independent systems.
+    GIT_CONFIG_COUNT: "0",
+    GIT_CONFIG_PARAMETERS: "",
+    // transport allowlist (overrides config): refuses non-https transports, so a
+    // planted `~/.gitconfig` url.*.insteadOf → ext:: / remote-helper / ssh can't
+    // exec on this unsandboxed fetch. all callers use github.com https. see
+    // wiki/askpass.md "-c hardening".
+    GIT_ALLOW_PROTOCOL: "https",
+  };
+  // config the agent wrote to `.git/config` can still run code here (`core.alternateRefsCommand`,
+  // an LFS custom transfer), so the call runs in the path sandbox wherever the runner has one.
+  const invocation = confineGit({
+    args: fullArgs,
+    env,
+    auth: { askpass: scriptPath, hooks: hooksDir },
+  }) ?? { cmd: gitPath, args: fullArgs, env };
+
+  const startedAt = Date.now();
   try {
     const result = await spawn({
-      cmd: gitPath,
-      args: fullArgs,
+      cmd: invocation.cmd,
+      args: invocation.args,
       cwd,
-      env: {
-        ...filterEnv(),
-        GIT_ASKPASS: scriptPath,
-        GIT_TERMINAL_PROMPT: "0",
-        // blocks env-based git config injection from outer processes.
-        // GIT_CONFIG_COUNT=0 blocks the newer KEY_n/VALUE_n mechanism.
-        // GIT_CONFIG_PARAMETERS="" clears the legacy quoted-list mechanism.
-        // both are needed — they are independent systems.
-        GIT_CONFIG_COUNT: "0",
-        GIT_CONFIG_PARAMETERS: "",
-      },
+      env: invocation.env,
       activityTimeout: 0,
       signal: options.signal,
+      input: options.input,
     });
 
     if (result.stderr.includes("askpass-compromised")) {
@@ -250,6 +308,11 @@ export async function $git(
       stderr: result.stderr.trim(),
     };
   } finally {
+    const seconds = Math.round((Date.now() - startedAt) / 1000);
+    // the one line that names which fetch ate a checkout's deadline (#1531); args never hold the token
+    if (subcommand === "fetch" && seconds > SLOW_FETCH_SECONDS) {
+      log.info(`» git fetch ${args.join(" ")} took ${seconds}s`);
+    }
     authServer.revoke(code);
     try {
       unlinkSync(scriptPath);
@@ -331,5 +394,57 @@ export async function $gitFetchWithDeepen(
     );
     const retryArgs = args.filter((a) => !a.startsWith("--depth="));
     return await $git("fetch", [`--deepen=${DEEPEN_RETRY_DEPTH}`, ...retryArgs], options);
+  }
+}
+
+function isPartialClone(): boolean {
+  return ["extensions.partialclone", "remote.origin.promisor"].some(
+    (key) => $("git", ["config", "--default", "", "--get", key], { log: false }).trim() !== ""
+  );
+}
+
+/** `--missing=print` turns lazy fetching off, and `--quiet` leaves only the missing objects. */
+function listMissingObjects(args: string[]): string[] {
+  return $("git", ["rev-list", "--quiet", "--objects", "--no-walk", "--missing=print", ...args], {
+    log: false,
+  })
+    .split("\n")
+    .filter((line) => line.startsWith("?"))
+    .map((line) => line.slice(1));
+}
+
+/**
+ * git's own lazy fetch (`promisor-remote.c`), run under askpass ahead of a working-tree command
+ * that would otherwise trigger it with no credentials and die half way through (#1632). Flags
+ * match git's, noop negotiation included. A second round covers `tree:0`, whose blobs appear once
+ * their trees have. Whole trees even on a sparse checkout: change impact's `git grep`, range-diff
+ * and the agent's `git show` all read outside the cone (#1752).
+ */
+export async function prefetchPromisedObjects(
+  params: GitAuthOptions & { revs: string[] }
+): Promise<void> {
+  if (!isPartialClone()) return;
+  let missing = listMissingObjects(params.revs);
+  while (missing.length > 0) {
+    await $gitFetchWithDeepen(
+      [
+        "origin",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--recurse-submodules=no",
+        "--filter=blob:none",
+        "--stdin",
+      ],
+      {
+        ...params,
+        input: `${missing.join("\n")}\n`,
+        config: ["fetch.negotiationAlgorithm=noop"],
+      },
+      "promised objects"
+    );
+    log.info(`» fetched ${missing.length} promised objects`);
+    const remaining = listMissingObjects(params.revs);
+    if (remaining.join() === missing.join()) return;
+    missing = remaining;
   }
 }

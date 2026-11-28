@@ -1,5 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { basename } from "node:path";
+import { confineGit } from "./pathSandbox.ts";
+import { buildSandboxedCommand, getSandboxMethod, spawnGitSandboxedSync } from "./sandbox.ts";
 import { type EnvMode, resolveEnv } from "./secrets.ts";
+import { SpawnTimeoutError, spawn } from "./subprocess.ts";
 
 interface ShellOptions {
   cwd?: string;
@@ -39,7 +43,7 @@ const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
  * `handleToolError`, to the model). Comfortably above a real git diagnostic,
  * far below anything that would blow a context window.
  */
-const MAX_ERROR_DETAIL_CHARS = 20_000;
+export const MAX_ERROR_DETAIL_CHARS = 20_000;
 
 /**
  * Execute a shell command safely using spawnSync with argument arrays.
@@ -59,16 +63,121 @@ export function $(cmd: string, args: string[], options?: ShellOptions): string {
   const encoding = options?.encoding ?? "utf-8";
   const env = resolveEnv(options?.env);
 
+  // route git through the PID+mount-namespace sandbox: a repo-planted hook /
+  // filter / config (core.fsmonitor, core.hooksPath, filter.*.clean, diff.external)
+  // that fires on the MCP server's own git call then runs in a FRESH PID namespace —
+  // it cannot read the action process's /proc/<pid>/environ (OIDC mint ticket, job
+  // token, customer `env:` secrets) and sees only the already-filtered env. a runner
+  // with no namespace still has the MCP git tool, which can plant that config itself
+  // (`git checkout-index --prefix=.git/`), so its git runs in the path sandbox
+  // (action/utils/pathSandbox.ts) instead; main.ts refuses a CI runner with neither.
+  // non-git commands keep the plain path. $git() (authenticated fetch/push) does not
+  // go through here — see action/utils/gitAuth.ts.
+  //
   // CRITICAL: use "ignore" for stdin instead of "inherit" to avoid breaking MCP transport
   // when running inside an MCP server, stdin is used for JSON-RPC protocol
-  const result = spawnSync(cmd, args, {
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding,
-    cwd: options?.cwd,
-    env,
-    maxBuffer: MAX_BUFFER_BYTES,
-  });
+  const sandboxMethod = getSandboxMethod();
+  const isGit = basename(cmd) === "git";
+  const confined = isGit && sandboxMethod === "none" ? confineGit({ args, env }) : undefined;
+  const direct = confined ?? { cmd, args, env };
+  const result =
+    isGit && sandboxMethod !== "none"
+      ? spawnGitSandboxedSync({
+          cmd,
+          args,
+          env,
+          cwd: options?.cwd,
+          encoding,
+          maxBuffer: MAX_BUFFER_BYTES,
+          method: sandboxMethod,
+        })
+      : spawnSync(direct.cmd, direct.args, {
+          stdio: ["ignore", "pipe", "pipe"],
+          encoding,
+          cwd: options?.cwd,
+          env: direct.env,
+          maxBuffer: MAX_BUFFER_BYTES,
+        });
 
+  return settle({ cmd, args, options, result });
+}
+
+/**
+ * git off the event loop, for the commands the agent picks: one slow `git grep` held the
+ * MCP server, every parallel tool call and the activity watchdog for 16 minutes (#1745).
+ * same sandbox as `$`, and the command is killed at `timeoutMs`.
+ */
+export async function gitAsync(
+  args: string[],
+  options: ShellOptions & { cwd: string; timeoutMs: number }
+): Promise<string> {
+  const env = resolveEnv(options.env);
+  const launch =
+    getSandboxMethod() === "none"
+      ? (confineGit({ args, env }) ?? { cmd: "git", args, env })
+      : buildSandboxedCommand({ cmd: "git", args, env, deadlineMs: options.timeoutMs });
+  // `maxBuffer`'s contract: past the cap, stop collecting and kill git. under sudo-unshare the
+  // kill stops at `sudo`, so the sandbox's own `timeout` is what ends git there.
+  const overflow = Object.assign(new Error("output over MAX_BUFFER_BYTES"), { code: "ENOBUFS" });
+  const controller = new AbortController();
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  let collected = 0;
+  const collect = (chunks: string[]) => (chunk: string) => {
+    if (controller.signal.aborted) return;
+    collected += chunk.length;
+    if (collected > MAX_BUFFER_BYTES) {
+      controller.abort(overflow);
+      return;
+    }
+    chunks.push(chunk);
+  };
+  const result = await spawn({
+    cmd: launch.cmd,
+    args: launch.args,
+    env: launch.env,
+    cwd: options.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: options.timeoutMs,
+    activityTimeout: 0,
+    killGroup: true,
+    retain: "none",
+    signal: controller.signal,
+    onStdout: collect(stdout),
+    onStderr: collect(stderr),
+  }).catch((error: unknown) => {
+    if (error === overflow) return undefined;
+    if (!(error instanceof SpawnTimeoutError)) throw error;
+    throw new Error(
+      `git ${args[0] ?? ""} did not finish in ${options.timeoutMs / 1000}s and was killed`
+    );
+  });
+  if (!result)
+    return settle({ cmd: "git", args, options, result: { status: null, error: overflow } });
+  return settle({
+    cmd: "git",
+    args,
+    options,
+    // with `retain: "none"`, spawn's own stderr holds only its kill or launch-failure note
+    result: {
+      status: result.exitCode,
+      stdout: stdout.join(""),
+      stderr: stderr.join("") + result.stderr,
+    },
+  });
+}
+
+/** logs a finished command's output and turns a failure into `onError` or a thrown error. */
+function settle(params: {
+  cmd: string;
+  args: string[];
+  options: ShellOptions | undefined;
+  result: { status: number | null; stdout?: string; stderr?: string; error?: Error };
+}): string {
+  const cmd = params.cmd;
+  const args = params.args;
+  const options = params.options;
+  const result = params.result;
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";
 
@@ -120,7 +229,8 @@ export function $(cmd: string, args: string[], options?: ShellOptions): string {
     // ls-files --error-unmatch). Falling back to "Unknown error" robbed the
     // agent of any signal and forced an extra MCP round-trip. see #766.
     // capped because this string reaches the model verbatim via handleToolError.
-    const detail = [stderr, stdout]
+    // a spawn that never started (ENOENT) has no output, only `result.error`.
+    const detail = [stderr, stdout, result.error?.message ?? ""]
       .map((s) => s.trim())
       .filter(Boolean)
       .join("\n")

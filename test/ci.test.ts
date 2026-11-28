@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -58,7 +58,7 @@ const agnosticTests = getTestNamesFromDir("agnostic");
 const adhocTests = getTestNamesFromDir("adhoc");
 
 // all provider API key names + managed credentials (e.g. Codex auth blob)
-// + GITHUB_TOKEN + model overrides. openai-compatible and azure point at a
+// + GITHUB_TOKEN + model and opencode-generation overrides. openai-compatible and azure point at a
 // backend only the customer has, so we hold no credential to wire into the CI
 // env blocks — exclude them. bedrock/vertex are routing too but CI-wired with
 // real test creds.
@@ -76,9 +76,14 @@ const expectedAgentEnvVars = [
       .flatMap((p) => [...p.envVars, ...(p.managedCredentials ?? [])])
   ),
   "KATAK_MODEL",
+  "KATAK_OPENCODE_VERSION",
 ].sort();
 
-const expectedAgnosticEnvVars = ["ANTHROPIC_API_KEY", "GITHUB_TOKEN"].sort();
+const expectedAgnosticEnvVars = [
+  "ANTHROPIC_API_KEY",
+  "GITHUB_TOKEN",
+  "KATAK_OPENCODE_VERSION",
+].sort();
 
 describe("ci workflow consistency", () => {
   it("no duplicate test names across directories", () => {
@@ -125,5 +130,61 @@ describe("ci workflow consistency", () => {
     it("fail-fast is enabled", () => {
       expect(actionJob.strategy?.["fail-fast"]).toBe(true);
     });
+  });
+});
+
+// KATAK SELFHOST: katakreview carries no pullfrog.com / Discord / X links in
+// what it shows users. upstream adds some every release, so this ratchets:
+// every match outside test/ and *.md must be in ACCEPTED_BRAND_LINKS, per file
+// and per URL. a new line fails here instead of reaching a run comment. prune
+// an entry when its line goes away.
+const BRAND_LINK = /[\w./%:#-]*(?:pullfrog\.com|discord\.gg|x\.com\/pullfrog)[\w./%#-]*/g;
+const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
+  // spinner asset the progress comment renders as an <img src>, plus the one
+  // releases before 0.1.149 wrote (isLiveChecklistCommentBody needs both)
+  "utils/leapingComment.ts": {
+    "https://pullfrog.com/todo-spinner.svg": 1,
+    "https://uploads.pullfrog.com/Progress%20Indicator.gif": 1,
+  },
+};
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    if (entry === "node_modules" || entry === "dist" || entry === ".git") continue;
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) {
+      if (path === join(actionDir, "test")) continue;
+      sourceFiles(path, out);
+    } else if (!entry.endsWith(".md")) {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+describe("brand lint", () => {
+  it("no pullfrog.com / discord.gg / x.com/pullfrog link outside test/ and *.md beyond the accepted ones", () => {
+    const found: Record<string, Record<string, number>> = {};
+    for (const path of sourceFiles(actionDir)) {
+      const rel = relative(actionDir, path);
+      let text: string;
+      try {
+        text = readFileSync(path, "utf-8");
+      } catch {
+        continue;
+      }
+      if (text.includes("\0")) continue; // binary
+      for (const match of text.matchAll(BRAND_LINK)) {
+        (found[rel] ??= {})[match[0]] = (found[rel]?.[match[0]] ?? 0) + 1;
+      }
+    }
+    const offenders: string[] = [];
+    for (const [file, urls] of Object.entries(found)) {
+      for (const [url, count] of Object.entries(urls)) {
+        const accepted = ACCEPTED_BRAND_LINKS[file]?.[url] ?? 0;
+        if (count > accepted) offenders.push(`${file}: ${url} ×${count} (accepted ${accepted})`);
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

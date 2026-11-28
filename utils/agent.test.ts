@@ -2,7 +2,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resolveAgent, resolveModel } from "./agent.ts";
+import packageJson from "../package.json" with { type: "json" };
+import { codexAllowed, codexGranted, resolveAgent, resolveModel } from "./agent.ts";
+import { type Payload, type Rollout } from "../external.ts";
+import { resolvePromptInput } from "./payload.ts";
 import { cleanupVertexCredentials, materializeVertexCredentials } from "./vertex.ts";
 
 const savedEnv = { ...process.env };
@@ -24,6 +27,9 @@ const STRIPPED = [
   /^KATAK_SECRET_HOME$/,
   /^KATAK_MODEL$/,
   /^KATAK_AGENT$/,
+  /^CODEX_AUTH_JSON$/,
+  /^OPENAI_API_KEY$/,
+  /^INPUT_PROMPT$/,
 ];
 
 beforeEach(() => {
@@ -118,7 +124,7 @@ describe("resolveModel", () => {
   it("KATAK_MODEL bypasses bedrock routing entirely", () => {
     process.env.KATAK_MODEL = "openai/gpt";
     process.env.BEDROCK_MODEL_ID = "us.anthropic.claude-opus-4-7";
-    expect(resolveModel({ slug: "bedrock/byok" })).toBe("openai/gpt-6.1-sol");
+    expect(resolveModel({ slug: "bedrock/byok" })).toBe("openai/gpt-6.2-sol");
   });
 
   it("resolves bedrock/byok to BEDROCK_MODEL_ID", () => {
@@ -131,7 +137,7 @@ describe("resolveModel", () => {
   });
 
   it("returns the alias resolve for normal slugs", () => {
-    expect(resolveModel({ slug: "openai/gpt" })).toBe("openai/gpt-6.1-sol");
+    expect(resolveModel({ slug: "openai/gpt" })).toBe("openai/gpt-6.2-sol");
   });
 
   it("returns undefined for no slug + no KATAK_MODEL", () => {
@@ -194,5 +200,59 @@ describe("materializeVertexCredentials", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// KATAK SELFHOST: katak's dispatcher has no run-context endpoint yet, so
+// `repoSettings.codexHarness` is always the degraded default; the dispatch
+// payload's `codexArm` flag (stamped for Codex-subscription orgs) must still
+// select the codex harness. drop with the bridge once LUPI-46 ships.
+describe("codexGranted — katak bridge for payload.codexArm", () => {
+  function codexFor(payload: Payload, granted: boolean): boolean {
+    return codexAllowed({
+      granted: codexGranted({ granted, codexArm: payload.codexArm }),
+      rollouts: payload.rollouts ?? [],
+    });
+  }
+
+  function dispatchPayload(extra: Record<string, unknown>): Payload {
+    process.env.INPUT_PROMPT = JSON.stringify({
+      "~pullfrog": true,
+      version: packageJson.version,
+      prompt: "review this",
+      ...extra,
+    });
+    const resolved = resolvePromptInput();
+    if (typeof resolved === "string") throw new Error("expected a dispatch payload");
+    return resolved as Payload;
+  }
+
+  it("grants codex on codexArm: true even when the run-context grant degraded to false", () => {
+    expect(codexFor(dispatchPayload({ codexArm: true }), false)).toBe(true);
+    expect(codexGranted({ granted: false, codexArm: undefined })).toBe(false);
+    expect(codexGranted({ granted: false, codexArm: false })).toBe(false);
+    expect(codexGranted({ granted: true, codexArm: undefined })).toBe(true);
+  });
+
+  it("the parser keeps the field (arktype drops undeclared keys)", () => {
+    expect(dispatchPayload({ codexArm: true }).codexArm).toBe(true);
+    expect(dispatchPayload({}).codexArm).toBeUndefined();
+  });
+
+  it("the no-codex rollout still withholds a codexArm run", () => {
+    const rollouts: Rollout[] = ["no-codex"];
+    expect(codexFor(dispatchPayload({ codexArm: true, rollouts }), true)).toBe(false);
+  });
+
+  it("a payload with codexArm: true and a Codex credential selects the codex harness", () => {
+    process.env.CODEX_AUTH_JSON = '{"tokens":{}}';
+    const payload = dispatchPayload({ codexArm: true, model: "openai/gpt-5" });
+    const agent = resolveAgent({
+      model: payload.model,
+      codexAgent: codexFor(payload, false),
+    });
+    expect(agent.name).toBe("codex");
+    // and without the bridge the same run falls to opencode — the regression this guards
+    expect(resolveAgent({ model: payload.model, codexAgent: false }).name).toBe("opencode");
   });
 });

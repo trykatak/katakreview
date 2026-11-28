@@ -4,16 +4,15 @@ import { detect } from "package-manager-detector";
 import { resolveCommand } from "package-manager-detector/commands";
 import { log } from "../utils/cli.ts";
 import { provisionPackageManager, resolvePackageManagerSpec } from "../utils/packageManager.ts";
+import { buildSandboxedCommand, getSandboxMethod } from "../utils/sandbox.ts";
 import { filterEnvForUntrustedCode } from "../utils/secrets.ts";
 import { spawn } from "../utils/subprocess.ts";
 import type { NodePackageManager, NodePrepResult, PrepDefinition, PrepOptions } from "./types.ts";
 
 async function isCommandAvailable(command: string): Promise<boolean> {
-  const result = await spawn({
-    cmd: "which",
-    args: [command],
-    env: filterEnvForUntrustedCode(),
-  });
+  const result = await spawn(
+    buildSandboxedCommand({ cmd: "which", args: [command], env: filterEnvForUntrustedCode() })
+  );
   return result.exitCode === 0;
 }
 
@@ -48,6 +47,20 @@ export const installNodeDependencies: PrepDefinition = {
       log.info(`» detected package manager: ${packageManager} (${agent})`);
     } else {
       log.info(`» no package manager declared, defaulting to npm`);
+    }
+
+    // a package manager runs repo code even with --ignore-scripts (pnpm loads `.pnpmfile.cjs`
+    // before it reads the lockfile, yarn runs the `yarnPath` a repo names), and a CI runner with
+    // no PID namespace has nothing to contain it in. python is skipped there already (shell disabled).
+    if (process.env.CI === "true" && getSandboxMethod() === "none") {
+      return {
+        language: "node",
+        packageManager,
+        dependenciesInstalled: false,
+        issues: [
+          "skipped: this runner has no PID namespace to contain a package manager, which runs repository code even with --ignore-scripts",
+        ],
+      };
     }
 
     // provisioning: corepack for pnpm/yarn, legacy npm-install-g for bun/deno.
@@ -123,11 +136,18 @@ export const installNodeDependencies: PrepDefinition = {
 
     const fullCommand = `${resolved.command} ${resolved.args.join(" ")}`;
     log.info(`» running: ${fullCommand}`);
-    const result = await spawn({
-      cmd: resolved.command,
-      args: resolved.args,
-      env: filterEnvForUntrustedCode(),
-    });
+    // the installer executes arbitrary repo postinstall scripts, so run it inside
+    // the PID+mount-namespace sandbox: those scripts land in a fresh PID namespace
+    // (cannot read the action process's /proc/<pid>/environ) and see only the
+    // already-filtered env. no namespace available → run directly, which only
+    // happens outside CI (the check above skips a CI runner with none).
+    const result = await spawn(
+      buildSandboxedCommand({
+        cmd: resolved.command,
+        args: resolved.args,
+        env: filterEnvForUntrustedCode(),
+      })
+    );
 
     const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
     if (output) {

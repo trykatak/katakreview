@@ -6,6 +6,7 @@ import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
 import * as yes from "yes";
 import { apiFetch } from "./apiFetch.ts";
+import { connectPageUrl } from "./consoleUrl.ts";
 import { maskSecret } from "./secretCommands.ts";
 
 /** OIDC audience for Pullfrog API token exchanges */
@@ -145,9 +146,12 @@ class TokenExchangeError extends Error {
  * timeout so `acquireNewToken`'s retry predicate treats 5xx/429/timeouts
  * as transient.
  */
-export async function fetchIdTokenFromStash(creds: OidcCredentials): Promise<string> {
+export async function fetchIdTokenFromStash(
+  creds: OidcCredentials,
+  audience = OIDC_AUDIENCE
+): Promise<string> {
   const url = new URL(creds.requestUrl);
-  url.searchParams.set("audience", OIDC_AUDIENCE);
+  url.searchParams.set("audience", audience);
   const timeoutMs = 30000;
   let response: Response;
   try {
@@ -488,7 +492,7 @@ export function isTransientTokenError(error: unknown): boolean {
 export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<string> {
   // SELFHOST: explicit GitHub App credentials win over the hosted OIDC
   // exchange. A self-hosted deployment runs its own GitHub App and has no
-  // pullfrog.com API to exchange tokens with — the OIDC audience
+  // pullfrog hosted API to exchange tokens with — the OIDC audience
   // ("pullfrog-api") would not authenticate there anyway.
   if (process.env.GITHUB_APP_ID && (process.env.GITHUB_PRIVATE_KEY || process.env.GITHUB_APP_PRIVATE_KEY)) {
     return await acquireTokenViaGitHubApp(opts);
@@ -498,7 +502,7 @@ export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<strin
       run: () => acquireTokenViaOIDC(opts),
       name: "token exchange",
       retry: (error, attempt) =>
-        isTransientTokenError(error) ? yes.delay([1000, 2000], attempt) : -1,
+        isTransientTokenError(error) ? yes.backoff([1000, 2000], attempt) : -1,
     })();
   }
   // running inside GitHub Actions but the OIDC env vars are absent — the
@@ -507,19 +511,19 @@ export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<strin
   // local-dev only. see #739.
   if (process.env.GITHUB_ACTIONS === "true") {
     throw new Error(
-      "missing `permissions: id-token: write` on the Pullfrog workflow job.\n" +
+      "missing `permissions: id-token: write` on the katakpull workflow job.\n" +
         "\n" +
-        "Pullfrog mints short-lived GitHub App installation tokens via OIDC and\n" +
+        "katakpull mints short-lived GitHub App installation tokens via OIDC and\n" +
         "requires `id-token: write` to be granted at the job level. add the\n" +
         "following to your workflow yaml:\n" +
         "\n" +
         "  jobs:\n" +
-        "    pullfrog:\n" +
+        "    katak:\n" +
         "      permissions:\n" +
-        "        id-token: write   # mint Pullfrog installation tokens via OIDC\n" +
+        "        id-token: write   # mint katakpull installation tokens via OIDC\n" +
         "        contents: read    # for actions/checkout\n" +
         "\n" +
-        "see https://docs.pullfrog.com/headless-action#required-permissions for the full template."
+        `see the katak console's /connect page for the full template: ${connectPageUrl()}`
     );
   }
   // local development via GitHub App
@@ -587,6 +591,11 @@ function getGitHubUsageSummary(): UsageSummary {
       graphql: usageByResource.graphql,
     },
   };
+}
+
+/** when this run's GraphQL budget resets, as GitHub last reported it, or null before any reply. */
+export function getGraphqlRateLimitResetMs(): number | null {
+  return usageByResource.graphql.rateLimitResetMs;
 }
 
 export async function writeGitHubUsageSummaryToFile(path: string): Promise<void> {

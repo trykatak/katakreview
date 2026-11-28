@@ -10,7 +10,8 @@ import { closeBrowserDaemon } from "../utils/browser.ts";
 import type { OctokitWithPlugins } from "../utils/github.ts";
 import type { ResolvedPayload } from "../utils/payload.ts";
 import type { AccountPlan } from "../utils/runContext.ts";
-import type { RunContextData } from "../utils/runContextData.ts";
+import type { RunRepo } from "../utils/runContextData.ts";
+import { type AskModels, AskModelTool } from "./askModel.ts";
 import { CheckoutPrTool } from "./checkout.ts";
 import { GetCheckSuiteLogsTool } from "./checkSuite.ts";
 import {
@@ -42,6 +43,7 @@ import { AddLabelsTool, RemoveLabelsTool } from "./labels.ts";
 import { SetOutputTool } from "./output.ts";
 import { CreatePullRequestTool, UpdatePullRequestBodyTool } from "./pr.ts";
 import { PullRequestInfoTool } from "./prInfo.ts";
+import { ReadFileTool } from "./readFile.ts";
 import { CreatePullRequestReviewTool } from "./review.ts";
 import {
   GetReviewCommentsTool,
@@ -58,7 +60,7 @@ import { CheckoutRepoTool, ListReposTool } from "./xrepo.ts";
 
 export interface ToolContext {
   agentId: AgentId;
-  repo: RunContextData["repo"];
+  repo: RunRepo;
   payload: ResolvedPayload;
   octokit: OctokitWithPlugins;
   githubInstallationToken: string;
@@ -75,12 +77,17 @@ export interface ToolContext {
   // the tool. unlike the MCP token this one IS reachable by the agent — `gh`
   // can print it — so its scope is the whole boundary. see roleMirror.ts.
   ghToken: string | undefined;
+  // read-only credential `gh` gets inside the shell tool. reachable by the
+  // agent like ghToken, so read-only scope is its boundary. see shellTokenPermissions.
+  shellToken: string | undefined;
   // cross-repo access sets, resolved server-side. undefined ⇒ single-repo run.
   // checkout_repo / list_repos gate on this; resolveRepoCtx routes by tier.
   xrepo: XrepoConfig | undefined;
   apiToken: string;
   modes: Mode[];
   postCheckoutScript: string | null;
+  botLogin: string;
+  botUserId: string;
   prepushScript: string | null;
   prApproveEnabled: boolean;
   reviewDrafts: boolean;
@@ -103,10 +110,12 @@ export interface ToolContext {
   // runtime context for existing consumers and observability.
   oss: boolean;
   plan: AccountPlan;
-  // resolved upstream model specifier (e.g. "google/gemini-3.1-pro-preview").
+  // resolved upstream model specifier (e.g. "google/gemini-4-argon").
   // undefined when payload.proxyModel is set or when the alias is unresolvable.
   // used by the schema sanitizer to detect Gemini-routed traffic.
   resolvedModel: string | undefined;
+  // models `ask_model` can reach this run; an empty list withholds the tool.
+  askModels: AskModels;
 }
 
 const mcpPortStart = 3764;
@@ -189,8 +198,11 @@ function buildCommonTools(ctx: ToolContext, outputSchema?: JsonSchema): Pullfrog
   if (hasSimilarIssues({ repoIntelligence: ctx.repoIntelligence, event: ctx.payload.event })) {
     tools.push(SimilarIssuesTool(ctx));
   }
-  if (ctx.payload.event.issue_number !== undefined && !ctx.payload.event.is_pr) {
+  if (!ctx.payload.event.is_pr) {
     tools.push(SearchIssuesTool(ctx));
+  }
+  if (ctx.askModels.models.length > 0) {
+    tools.push(AskModelTool(ctx));
   }
 
   const isStandalone = ctx.payload.event.trigger === "unknown";
@@ -203,6 +215,9 @@ function buildCommonTools(ctx: ToolContext, outputSchema?: JsonSchema): Pullfrog
   if (ctx.payload.shell !== "disabled") {
     tools.push(ShellTool(ctx));
     tools.push(KillBackgroundTool(ctx));
+  } else if (ctx.agentId === "codex") {
+    // the other harnesses keep their native read tools; codex has none (#1623)
+    tools.push(ReadFileTool(ctx));
   }
 
   // above the mirror threshold the triggering user already holds repo-wide
@@ -357,6 +372,16 @@ export async function startMcpHttpServer(
 ): Promise<{ url: string; toolNames: string[]; [Symbol.asyncDispose]: () => Promise<void> }> {
   const tools = buildOrchestratorTools(ctx, options?.outputSchema);
   const startResult = await selectMcpPort(ctx, tools);
+  // an `ask_model` process gets what an in-process subagent gets, minus further asks. a server of its
+  // own holds that line whatever config the process runs with
+  const askServer =
+    ctx.askModels.models.length > 0
+      ? await selectMcpPort(
+          ctx,
+          tools.filter((registered) => !registered.mutates && registered.name !== "ask_model")
+        )
+      : undefined;
+  ctx.askModels.mcpUrl = askServer?.url;
 
   let disposed = false;
   return {
@@ -371,6 +396,7 @@ export async function startMcpHttpServer(
       closeBrowserDaemon(ctx.toolState);
       await killBackgroundProcesses(ctx.toolState);
       await startResult.server.stop();
+      await askServer?.server.stop();
     },
   };
 }

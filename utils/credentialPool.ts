@@ -1,5 +1,6 @@
 import * as yes from "yes";
 import { autoSelectModel } from "../agents/opencodeShared.ts";
+import type { ShellPermission } from "../external.ts";
 import {
   CLAUDE_CODE_ONLY_CREDENTIALS,
   getModelEnvVars,
@@ -11,7 +12,11 @@ import {
 } from "../models.ts";
 import { resolveAgent } from "./agent.ts";
 import { apiFetch } from "./apiFetch.ts";
-import { buildCredentialPoolRefusedError, type RefusedCredential } from "./apiKeys.ts";
+import {
+  buildSecretsUnavailableError,
+  CredentialPoolRefusedError,
+  type RefusedCredential,
+} from "./apiKeys.ts";
 import { log } from "./cli.ts";
 import {
   canInstallSubscription,
@@ -42,7 +47,7 @@ function saveReceipts() {
 const select = yes.mutation({
   run: async (
     input: { access: CredentialAccess; candidate: CredentialCandidate },
-    ctx: yes.ctx
+    ctx: yes.Context
   ) => {
     const response = await apiFetch({
       path: "/api/runtime/credentials",
@@ -55,10 +60,7 @@ const select = yes.mutation({
       signal: ctx.signal,
     });
     if (response.status === 404) return null;
-    if (!response.ok)
-      throw new Error("could not load a configured credential; no fallback was charged", {
-        cause: response.status,
-      });
+    if (!response.ok) throw new Error(buildSecretsUnavailableError(), { cause: response.status });
     return selectedCredentialSchema.parse(await response.json());
   },
   retry: (error, attempt) =>
@@ -67,7 +69,7 @@ const select = yes.mutation({
     error.cause >= 400 &&
     error.cause < 500
       ? -1
-      : yes.delay([250, 1000], attempt),
+      : yes.backoff([250, 1000], attempt),
   timeout: 35_000,
 });
 
@@ -92,6 +94,8 @@ export async function initializeCredentialPool(input: {
   ctx: RunContextData;
   slug: string | undefined;
   injected: string[];
+  /** subscriptions keyless auth displaced: loading one back would outrank it. */
+  exclude: string[];
 }) {
   const access = input.ctx.credentialAccess;
   if (!access) return;
@@ -110,7 +114,7 @@ export async function initializeCredentialPool(input: {
   }
   for (const name of subscriptionNameSchema.options) {
     if (model && subscriptionForModel(model) !== name) continue;
-    if (workflowCredentials[name]) continue;
+    if (workflowCredentials[name] || input.exclude.includes(name)) continue;
     const candidate = access.candidates.find((item) => item.name === name);
     if (!candidate) continue;
     const selected = await select({ access, candidate }).catch(() => {
@@ -137,11 +141,12 @@ function discoveryModel(slug: string | undefined) {
   return resolveCliModel(value) ?? (value.includes("/") ? value : undefined);
 }
 
-export function resolvePoolModel(input: { codexAgent: boolean }) {
+export function resolvePoolModel(input: { codexAgent: boolean; shell: ShellPermission }) {
   const agent = resolveAgent({
     model: undefined,
     proxyModel: undefined,
     codexAgent: input.codexAgent,
+    shell: input.shell,
   });
   if (agent.name === "opencode") return autoSelectModel();
   const provider = agent.name === "claude" ? "anthropic" : "openai";
@@ -192,24 +197,46 @@ export async function selectConfiguredCredential(input: {
       : { name: option.name, value: workflowCredentials[option.name], receipt: undefined };
     if (!selected) continue;
     const from = option.candidate ? `${option.candidate.source} scope` : "the workflow";
-    const verdict = await probe({ ...selected, model });
+    // a value no header can carry would throw out of the probe and lose every verdict before it (#1621)
+    const value = sanitizeSecret(option.name, selected.value);
+    const verdict = value ? await probe({ ...selected, value, model }) : UNSENDABLE;
     if (selected.receipt) await reportVerdict({ receipt: selected.receipt, verdict });
     if (usable(verdict)) {
       activate({ names, ...selected, model });
       if (option.candidate) log.info(`» selected ${option.name} from ${from}`);
       return true;
     }
-    refused.push({ name: option.name, source: option.candidate?.source ?? "workflow", verdict });
+    refused.push({
+      name: option.name,
+      source: option.candidate?.source ?? "workflow",
+      verdict,
+      unsendable: !value,
+    });
     log.info(`» ${option.name} from ${from} unavailable; trying the next credential`);
   }
-  throw new Error(
-    buildCredentialPoolRefusedError({
-      model,
-      refused,
-      owner: input.ctx.repo.owner,
-      name: input.ctx.repo.name,
-    })
-  );
+  throw new CredentialPoolRefusedError({
+    model,
+    refused,
+    owner: input.ctx.repo.owner,
+    name: input.ctx.repo.name,
+  });
+}
+
+const UNSENDABLE = {
+  status: "rejected",
+  detail: "holds a character that cannot be sent in an HTTP header",
+} satisfies ProbeVerdict;
+
+/**
+ * a stored credential's value for a side call (`ask_model`), loaded without activating it: the
+ * first candidate of that name, in the order startup selection tries them. never call it for a
+ * name the run already holds — selecting a subscription again can rotate the chain it is using.
+ */
+export async function loadStoredCredential(input: { access: CredentialAccess; name: string }) {
+  const candidate = input.access.candidates.find((item) => item.name === input.name);
+  if (!candidate) return null;
+  const selected = await select({ access: input.access, candidate });
+  return selected && sanitizeSecret(input.name, selected.value);
 }
 
 async function probe(input: { name: string; value: string; model: string }) {

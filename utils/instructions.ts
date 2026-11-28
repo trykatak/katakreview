@@ -1,5 +1,4 @@
 // changes to prompt assembly should be reflected in wiki/prompt.md
-import { execSync } from "node:child_process";
 import { encode as toonEncode } from "@toon-format/toon";
 import {
   type AgentId,
@@ -10,12 +9,13 @@ import {
 } from "../external.ts";
 import type { Mode } from "../modes.ts";
 import type { ResolvedPayload } from "./payload.ts";
-import type { LearningsHeading } from "./runContext.ts";
-import type { RunContextData } from "./runContextData.ts";
+import type { RunRepo } from "./runContextData.ts";
 
 interface InstructionsContext {
   payload: ResolvedPayload;
-  repo: RunContextData["repo"];
+  /** `git status --short` of the checkout (see `gitStatusSummary`). */
+  gitStatus: string | undefined;
+  repo: RunRepo;
   modes: Mode[];
   agentId: AgentId;
   outputSchema?: Record<string, unknown> | undefined;
@@ -29,10 +29,6 @@ interface InstructionsContext {
    * couldn't be seeded for some reason. main.ts always seeds, so in
    * practice this is always set; the null case keeps the type honest. */
   learningsFilePath: string | null;
-  /** server-parsed TOC for the body of the learnings tmpfile. rendered
-   * inline into the LEARNINGS prompt section so the agent can `read_file`
-   * targeted line ranges instead of pulling the whole file into context. */
-  learningsHeadings: LearningsHeading[];
   /** agent-facing description of a setup lifecycle hook failure (see
    * `describeSetupFailure`), rendered as a SETUP HOOK FAILED banner. empty
    * string when the hook succeeded, was skipped, or wasn't configured. */
@@ -43,8 +39,6 @@ interface InstructionsContext {
   /** absolute path to the seeded cross-repo learnings tmpfile (--xrepo runs
    * only), or null. */
   xrepoLearningsFilePath: string | null;
-  /** server-parsed TOC for the cross-repo learnings body. */
-  xrepoLearningsHeadings: LearningsHeading[];
 }
 
 interface PromptContext extends InstructionsContext {
@@ -64,24 +58,19 @@ function buildRuntimeContext(ctx: InstructionsContext): string {
     eventInstructions: _ei,
     previousRunsNote: _prn,
     event: _e,
+    // the shell instructions already say when it is on, and why the shell is off on a runner that can't sandbox
+    codenav: _cn,
+    shellUnsandboxable: _su,
     ...payloadRest
   } = ctx.payload;
-
-  let gitStatus: string | undefined;
-  try {
-    gitStatus =
-      execSync("git status --short", { encoding: "utf-8", stdio: "pipe" }).trim() || "(clean)";
-  } catch {
-    // git not available or not in a repo
-  }
 
   const data: Record<string, unknown> = {
     ...payloadRest,
     repo: `${ctx.repo.owner}/${ctx.repo.name}`,
-    default_branch: ctx.repo.data.default_branch,
+    default_branch: ctx.repo.defaultBranch,
     working_directory: process.cwd(),
     log_level: process.env.LOG_LEVEL,
-    git_status: gitStatus,
+    git_status: ctx.gitStatus,
     github_event_name: process.env.GITHUB_EVENT_NAME,
     github_ref: process.env.GITHUB_REF,
     github_sha: process.env.GITHUB_SHA?.slice(0, 7),
@@ -118,12 +107,15 @@ function buildEventMetadata(event: PayloadEvent): string {
   return toonEncode(restWithTrigger);
 }
 
-function getShellInstructions(
-  shell: ResolvedPayload["shell"],
-  t: (name: string) => string
-): string {
+function getShellInstructions(payload: ResolvedPayload, t: (name: string) => string): string {
+  const shell = payload.shell;
   switch (shell) {
     case "disabled":
+      if (payload.shellUnsandboxable) {
+        return `### Shell commands
+
+Shell commands are unavailable: this runner can't sandbox them, so you can't run tests, builds, linters or \`gh\`. Never imply they ran. If that leaves your result unverified, say so in one sentence in your final comment or review. Otherwise don't mention it.`;
+      }
       return `### Shell commands
 
 Shell command execution is DISABLED. Do not attempt to run shell commands.`;
@@ -131,7 +123,7 @@ Shell command execution is DISABLED. Do not attempt to run shell commands.`;
     case "enabled":
       return `### Shell commands
 
-Use the \`${t("shell")}\` MCP tool for all shell command execution.${shell === "restricted" ? " This tool provides a secure environment with filtered credentials. Do NOT use any native shell tool — it is disabled for security." : ""} For long-running processes (dev servers, watchers), use \`shell({ command, background: true })\`. Use \`${t("kill_background")}\` to stop background processes.`;
+Use the \`${t("shell")}\` MCP tool for all shell command execution.${shell === "restricted" ? " This tool provides a secure environment with filtered credentials. Do NOT use any native shell tool — it is disabled for security." : ""} For long-running processes (dev servers, watchers), use \`shell({ command, background: true })\`. Use \`${t("kill_background")}\` to stop background processes.${payload.codenav ? ` In that shell, \`codenav def|impl|refs|callers <file>:<line> <symbol>\` resolves a TypeScript/JavaScript or Python symbol's definition, implementations, references or callers through its imports and types, one \`path:line:col: source\` per hit.` : ""}`;
     default: {
       const _exhaustive: never = shell;
       return _exhaustive satisfies never;
@@ -214,7 +206,7 @@ ${standing}`;
 
 // cross-repo capability + scope, rendered only on --xrepo runs. lists every
 // repo in the access set with its tier, the operator brief, and the org-level
-// learnings TOC. omitted entirely on single-repo runs.
+// learnings file. omitted entirely on single-repo runs.
 function buildXrepoSection(ctx: PromptContext): string {
   const xrepo = ctx.payload.xrepo;
   if (!xrepo) return "";
@@ -235,11 +227,7 @@ function buildXrepoSection(ctx: PromptContext): string {
 
   let learningsBlock = "";
   if (ctx.xrepoLearningsFilePath) {
-    const toc =
-      ctx.xrepoLearningsHeadings.length === 0
-        ? "(empty or flat — read the whole file if it has content; structure it with headings during the post-run reflection turn so future runs can target ranges.)"
-        : `Read targeted line ranges — do NOT slurp the whole file:\n\n${renderLearningsToc(ctx.xrepoLearningsHeadings)}`;
-    learningsBlock = `\n\nThe cross-repo learnings file at \`${ctx.xrepoLearningsFilePath}\` holds durable org-level structural knowledge (how repos depend on one another, where shared code lives, build/test entrypoints per repo) maintained across runs. ${toc}`;
+    learningsBlock = `\n\nThe cross-repo learnings file at \`${ctx.xrepoLearningsFilePath}\` holds durable org-level structural knowledge (how repos depend on one another, where shared code lives, build/test entrypoints per repo) maintained across runs. ${SEARCH_LEARNINGS}`;
   }
 
   return `************* CROSS-REPO *************
@@ -334,7 +322,7 @@ MCP servers provide tools you can call. Inspect your available MCP servers at st
 
 ### Git
 
-Use \`${t("git")}\` for local git commands (status, log, add, commit, checkout, branch, merge, etc.). When reviewing a PR, the diffPath returned by \`${t("checkout_pr")}\` is authoritative — read it rather than re-deriving the diff. To diff a branch against its base yourself, use \`git diff --merge-base <base>\`; the tool rejects the symmetric forms and tells you what to use instead. Note the git tool runs git directly, so \`$(…)\` subshells do not interpolate. For operations requiring remote authentication, use the dedicated MCP tools:
+Use \`${t("git")}\` to change local git state (add, commit, checkout, branch, merge, etc.). When reviewing a PR, the diffPath returned by \`${t("checkout_pr")}\` is authoritative — read it rather than re-deriving the diff. To diff a branch against its base yourself, use \`git diff --merge-base <base>\`; the tool rejects the symmetric forms and tells you what to use instead. Note the git tool runs git directly, so \`$(…)\` subshells do not interpolate. For operations requiring remote authentication, use the dedicated MCP tools:
 - \`${t("push_branch")}\` - push current or specified branch
 - \`${t("git_fetch")}\` - fetch refs from remote
 - \`${t("checkout_pr")}\` - checkout a PR branch (fetches and configures push for forks)
@@ -367,8 +355,9 @@ Rules:
 
 ### GitHub
 
-Use MCP tools from ${pullfrogMcpName} for all GitHub operations. Never use the \`gh\` CLI — it is not authenticated and will fail. The MCP tools handle authentication and enforce permissions.
+Use MCP tools from ${pullfrogMcpName} for GitHub writes — they handle authentication and enforce permissions.
 ${
+  ctx.payload.event.issue_number !== undefined &&
   hasSimilarIssues({ repoIntelligence: ctx.repoIntelligence, event: ctx.payload.event })
     ? `
 #### Duplicate detection (enabled for this repository)
@@ -378,7 +367,7 @@ Call \`${t("find_similar_issues")}\` for #${ctx.payload.event.issue_number} befo
     : ""
 }
 
-${getShellInstructions(ctx.payload.shell, t)}
+${getShellInstructions(ctx.payload, t)}
 
 ${getFileInstructions()}
 
@@ -459,39 +448,18 @@ export interface ResolvedInstructions {
   runtime: string;
 }
 
-/** render the heading list as an indented bullet TOC. ranges shown in
- * parentheses (`(L3-L18)`); the start line is always the heading line
- * itself, so reading the listed range gives the agent the heading +
- * body together. shallowest heading depth in the body sits at the root
- * column; deeper levels indent by `(depth - rootDepth) * 2` spaces. */
-export function renderLearningsToc(headings: LearningsHeading[]): string {
-  if (headings.length === 0) return "";
-  const rootDepth = Math.min(...headings.map((h) => h.depth));
-  return headings
-    .map((h) => {
-      const indent = " ".repeat((h.depth - rootDepth) * 2);
-      return `${indent}- ${h.title} (L${h.startLine}-L${h.endLine})`;
-    })
-    .join("\n");
-}
+/** how a run should use a learnings file it is pointed at. its headings are
+ * not listed in the prompt: they cost every run tokens, and the no-learnings
+ * holdout found no gain from the notes (wiki/learnings.md#result). */
+const SEARCH_LEARNINGS = "Search it for what the task needs rather than reading it whole.";
 
-/** assemble the LEARNINGS prompt section: file path + intro + either
- * the rendered heading TOC (when the body has structure) or a no-headings
- * affordance pointing the agent at the reflection turn for restructuring.
+/** assemble the LEARNINGS prompt section: the file path and how to use it.
  * empty string when the seed step failed and there's no path to surface. */
-export function buildLearningsSection(ctx: {
-  filePath: string | null;
-  headings: LearningsHeading[];
-}): string {
+export function buildLearningsSection(ctx: { filePath: string | null }): string {
   if (!ctx.filePath) return "";
   // intro is neutral about whether content exists so an empty fresh-repo
   // file doesn't open with "accumulated by previous agent runs" (false).
-  const intro = `The repo-level learnings file at \`${ctx.filePath}\` holds durable context (test commands, conventions, gotchas, architecture notes) maintained across runs.`;
-  const tocBody =
-    ctx.headings.length === 0
-      ? "(no headings yet — the file is empty or contains a flat list. read the whole file if it has content. during the post-run reflection turn, structure it with `## ` / `### ` headings so future runs can read targeted ranges.)"
-      : `Read targeted line ranges via your native file tool — do NOT slurp the whole file. Each range starts at the section heading line, so reading the range gives you heading + body together. The ranges below are a run-start snapshot: any edit shifts the line numbers of every later section, so re-read the TOC range you need before relying on it.\n\n${renderLearningsToc(ctx.headings)}`;
-  return `************* LEARNINGS *************\n\n${intro}\n\n${tocBody}`;
+  return `************* LEARNINGS *************\n\nThe repo-level learnings file at \`${ctx.filePath}\` holds durable context (test commands, conventions, gotchas, architecture notes) maintained across runs. ${SEARCH_LEARNINGS} If a bullet proves wrong or stale while you work, fix or delete it in the file then.`;
 }
 
 function assembleFullPrompt(ctx: {
@@ -504,18 +472,12 @@ function assembleFullPrompt(ctx: {
   eventContext: string;
   system: string;
   learningsFilePath: string | null;
-  learningsHeadings: LearningsHeading[];
   runtime: string;
 }): string {
-  // server-parsed TOC is rendered inline so the agent can target line
-  // ranges via its native file tool. the file body itself is never
-  // inlined — that would re-inflate context every run and clutter CI
-  // logs. post-run reflection (action/agents/postRun.ts) is where
-  // editing is encouraged.
-  const learningsSection = buildLearningsSection({
-    filePath: ctx.learningsFilePath,
-    headings: ctx.learningsHeadings,
-  });
+  // the file body itself is never inlined — that would re-inflate context
+  // every run and clutter CI logs. post-run reflection
+  // (action/agents/postRun.ts) is where editing is encouraged.
+  const learningsSection = buildLearningsSection({ filePath: ctx.learningsFilePath });
 
   const runtimeSection = `************* RUNTIME *************\n\n${ctx.runtime}`;
 
@@ -573,7 +535,7 @@ export function resolveInstructions(ctx: InstructionsContext): ResolvedInstructi
   if (pctx.learningsFilePath)
     tocEntries.push({
       label: "LEARNINGS",
-      description: "repo-specific knowledge file path + heading TOC",
+      description: "repo-specific knowledge file path",
     });
   tocEntries.push({ label: "RUNTIME", description: "environment metadata" });
 
@@ -589,7 +551,6 @@ export function resolveInstructions(ctx: InstructionsContext): ResolvedInstructi
     eventContext,
     system,
     learningsFilePath: pctx.learningsFilePath,
-    learningsHeadings: pctx.learningsHeadings,
     runtime: pctx.runtime,
   });
 

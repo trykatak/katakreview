@@ -3,6 +3,7 @@ import * as p from "@clack/prompts";
 import arg from "arg";
 import pc from "picocolors";
 import { KATAK_API_URL, pullfrogApi } from "./_shared.ts";
+import { repoConsoleUrl } from "../utils/consoleUrl.ts";
 
 function link(text: string, url: string): string {
   return `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
@@ -174,12 +175,11 @@ function installationConfigUrl(ctx: { owner: string; installationId: number; isO
 }
 
 /**
- * Where the terminal hands off. `?repo=` is a hint the console consumes two
- * ways: a never-onboarded account gets it pre-selected in the setup wizard,
- * an established one is redirected straight to that repo's page.
+ * Where the terminal hands off: the repo's page in the katak console
+ * (SELFHOST (katak); upstream sent `?repo=` to its hosted console's wizard).
  */
 function consoleUrl(ctx: { owner: string; repo: string }) {
-  return `${KATAK_API_URL}/console/${ctx.owner}?repo=${encodeURIComponent(ctx.repo)}`;
+  return repoConsoleUrl({ owner: ctx.owner, name: ctx.repo });
 }
 
 /**

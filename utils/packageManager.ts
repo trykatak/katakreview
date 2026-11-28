@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
-import semver from "semver";
+import { join } from "node:path";
+import { isValid, satisfies } from "verkit";
 import { log } from "./cli.ts";
+import { resolveNpm } from "./install.ts";
+import { buildSandboxedCommand, prependSandboxedPath } from "./sandbox.ts";
 import { filterEnvForUntrustedCode } from "./secrets.ts";
 import { spawn } from "./subprocess.ts";
 
@@ -57,7 +59,7 @@ function parsePackageManagerField(value: string): PackageManagerSpec | null {
   return {
     name,
     version,
-    concrete: semver.valid(version) !== null,
+    concrete: isValid(version),
     source: "packageManager",
   };
 }
@@ -74,7 +76,7 @@ function parseDevEnginesField(
   return {
     name: field.name,
     version,
-    concrete: semver.valid(version) !== null,
+    concrete: isValid(version),
     source: "devEngines",
   };
 }
@@ -127,7 +129,7 @@ export async function resolvePackageManagerSpec(cwd: string): Promise<PackageMan
     return devSpec;
   }
 
-  if (pmSpec.concrete && semver.satisfies(pmSpec.version, devSpec.version)) {
+  if (pmSpec.concrete && satisfies(pmSpec.version, devSpec.version)) {
     return pmSpec;
   }
 
@@ -145,10 +147,14 @@ interface CorepackResult {
 }
 
 async function runCorepack(args: string[]): Promise<CorepackResult> {
-  const result = await spawn({
+  const sandboxed = buildSandboxedCommand({
     cmd: "corepack",
     args,
     env: { ...filterEnvForUntrustedCode(), COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+    shimWritable: args[0] === "enable",
+  });
+  const result = await spawn({
+    ...sandboxed,
     onStdout: (chunk) => process.stdout.write(chunk),
     onStderr: (chunk) => process.stderr.write(chunk),
   });
@@ -156,11 +162,9 @@ async function runCorepack(args: string[]): Promise<CorepackResult> {
 }
 
 async function currentVersion(name: SupportedPackageManager): Promise<string | null> {
-  const result = await spawn({
-    cmd: name,
-    args: ["--version"],
-    env: filterEnvForUntrustedCode(),
-  });
+  const result = await spawn(
+    buildSandboxedCommand({ cmd: name, args: ["--version"], env: filterEnvForUntrustedCode() })
+  );
   if (result.exitCode !== 0) return null;
   return result.stdout.trim();
 }
@@ -233,7 +237,7 @@ export async function ensurePackageManager(params: EnsurePackageManagerParams): 
 
   // shim dir first so `pnpm` resolves to the pinned binary and shadows any
   // `pnpm` a later `npm i -g pnpm` drops into the node bin dir.
-  process.env.PATH = `${params.binDir}${delimiter}${process.env.PATH ?? ""}`;
+  prependSandboxedPath(params.binDir);
 
   const prepare = await runCorepack(["prepare", `${spec.name}@${spec.version}`, "--activate"]);
   if (prepare.exitCode !== 0) {
@@ -257,7 +261,9 @@ export async function ensurePackageManager(params: EnsurePackageManagerParams): 
 export type ProvisionablePackageManager = SupportedPackageManager | "deno";
 
 async function isCommandAvailable(command: string): Promise<boolean> {
-  const result = await spawn({ cmd: "which", args: [command], env: filterEnvForUntrustedCode() });
+  const result = await spawn(
+    buildSandboxedCommand({ cmd: "which", args: [command], env: filterEnvForUntrustedCode() })
+  );
   return result.exitCode === 0;
 }
 
@@ -271,21 +277,19 @@ async function installFallback(
 ): Promise<string | null> {
   if (name === "npm") return null;
   log.info(`» installing ${installSpec} via npm install -g (corepack does not manage ${name})`);
+  const npm = resolveNpm();
   const args =
     name === "deno"
       ? ["-c", "curl -fsSL https://deno.land/install.sh | sh"]
-      : ["install", "-g", installSpec];
-  const cmd = name === "deno" ? "sh" : "npm";
+      : [...npm.args, "install", "-g", installSpec];
+  const cmd = name === "deno" ? "sh" : npm.command;
   const result = await spawn({
-    cmd,
-    args,
-    env: filterEnvForUntrustedCode(),
+    ...buildSandboxedCommand({ cmd, args, env: filterEnvForUntrustedCode() }),
     onStderr: (chunk) => process.stderr.write(chunk),
   });
   if (result.exitCode !== 0) return result.stderr || `failed to install ${name}`;
   if (name === "deno") {
-    const denoPath = join(process.env.HOME || "", ".deno", "bin");
-    process.env.PATH = `${denoPath}:${process.env.PATH}`;
+    prependSandboxedPath(join(process.env.HOME || "", ".deno", "bin"));
   }
   log.info(`» installed ${name}`);
   return null;

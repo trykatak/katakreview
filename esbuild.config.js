@@ -76,6 +76,14 @@ await build({
   },
 });
 
+// the codenav CLI runs as its own process in the agent's sandbox; utils/codenav.ts copies it onto PATH
+await build({
+  ...sharedConfig,
+  entryPoints: ["./codenavCli.ts"],
+  outfile: "./dist/codenav.mjs",
+  target: "node20",
+});
+
 // Build ESM library entrypoints for programmatic imports
 await build({
   ...sharedConfig,
@@ -100,5 +108,11 @@ writeFileSync(cliPath, `#!/usr/bin/env node\n${cliContent}`);
 // them via readFileSync. source-mode runs (KATAK_FORCE_LOCAL_CLI=1) read
 // directly from action/skills/ instead. see utils/skills.ts.
 cpSync("./skills", "./dist/skills", { recursive: true });
+
+// the Landlock helper binaries, without their source and build script. see utils/pathSandbox.ts.
+cpSync("./sandbox", "./dist/sandbox", {
+  recursive: true,
+  filter: (path) => !/\.(c|sh)$/.test(path),
+});
 
 console.log("» build completed successfully");

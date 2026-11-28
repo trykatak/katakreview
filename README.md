@@ -1,7 +1,7 @@
 <p align="center">
   <h1 align="center">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://pullfrog.com/frog-white-200px.png">
+      <source media="(prefers-color-scheme: dark)" srcset="https://pullfrog.com/frog-squircle-200px.png">
       <img src="https://pullfrog.com/frog-green-200px.png" width="25px" align="center" alt="Green Pullfrog logo" />
     </picture><br />
     Pullfrog
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pullfrog.com">pullfrog.com</a> · <a href="https://docs.pullfrog.com">Docs</a> · <a href="https://pullfrog.com/console">Console</a> · <a href="https://discord.gg/8y96raFg8e">Discord</a>
+  <a href="https://pullfrog.com">pullfrog.com</a> · <a href="https://pullfrog.com/docs">Docs</a> · <a href="https://pullfrog.com/console">Console</a> · <a href="https://discord.gg/8y96raFg8e">Discord</a>
 </p>
 
 <br/>
@@ -44,7 +44,7 @@ Run one command in any local repo:
 npx pullfrog init
 ```
 
-Or [install from the browser](https://pullfrog.com/console). Setup takes about two minutes: install the GitHub App, add the `pullfrog.yml` workflow with one click, and pick a model. See [getting started](https://docs.pullfrog.com/getting-started).
+Or [install from the browser](https://pullfrog.com/console). Setup takes about two minutes: install the GitHub App, add the `pullfrog.yml` workflow with one click, and pick a model. See [getting started](https://pullfrog.com/docs/getting-started).
 
 ## Runs on the subscription you already pay for
 
@@ -52,11 +52,11 @@ No API key required. Connect a coding-agent plan once and every run bills agains
 
 | Plan | Connect with |
 | --- | --- |
-| [Claude Pro/Max](https://docs.pullfrog.com/claude-auth) | `npx pullfrog auth claude` |
-| [ChatGPT Codex](https://docs.pullfrog.com/codex-auth) | `npx pullfrog auth codex` |
-| [Grok](https://docs.pullfrog.com/grok-auth) | `npx pullfrog auth grok` |
-| [Kimi Code](https://docs.pullfrog.com/kimi-code) | a Kimi Code key as `KIMI_API_KEY` |
-| [OpenCode Go](https://docs.pullfrog.com/models#opencode-zen-and-opencode-go) | an OpenCode key as `OPENCODE_API_KEY` |
+| [Claude](https://pullfrog.com/docs/claude) | `npx pullfrog auth claude` |
+| [Codex / ChatGPT](https://pullfrog.com/docs/codex) | `npx pullfrog auth codex` |
+| [Grok](https://pullfrog.com/docs/grok) | `npx pullfrog auth grok` |
+| [Kimi Code](https://pullfrog.com/docs/kimi-code) | a Kimi Code key as `KIMI_API_KEY` |
+| [OpenCode Go](https://pullfrog.com/docs/providers#opencode-zen-and-opencode-go) | an OpenCode key as `OPENCODE_API_KEY` |
 
 ## Or bring your own model
 
@@ -99,7 +99,7 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: pullfrog/pullfrog@v0
         with:
           prompt: ${{ inputs.prompt }}
@@ -107,7 +107,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-The action also exposes a `result` output that subsequent steps can consume. See [CI integration](https://docs.pullfrog.com/headless-action) for the full guide.
+The action also exposes a `result` output that subsequent steps can consume. See [CI integration](https://pullfrog.com/docs/custom-workflows) for the full guide.
 
 <details>
 <summary><strong>Example: auto-generate release notes on new tags</strong></summary>
@@ -127,7 +127,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -163,7 +163,7 @@ For longer prompts you want to version and reuse, commit the prompt text to the 
 
 ```yaml
 # .github/workflows/triage.yml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v6
 - uses: pullfrog/pullfrog@v0
   with:
     prompt_file: .github/pullfrog/triage.md
@@ -176,6 +176,24 @@ For longer prompts you want to version and reuse, commit the prompt text to the 
 <details>
 <summary><strong>Structured output</strong></summary>
 
-Pass a JSON Schema via the `output_schema` input to make the agent's output required and validated — the bridge between an agent's reasoning and the hard steps that follow it. See [capturing agent output](https://docs.pullfrog.com/headless-action#capturing-agent-output) for the details and a worked example.
+Pass a JSON Schema via the `output_schema` input to make the agent's output required and validated — the bridge between an agent's reasoning and the hard steps that follow it. See [capturing agent output](https://pullfrog.com/docs/custom-workflows#capturing-agent-output) for the details and a worked example.
 
 </details>
+
+## Environment variables
+
+`katakreview` is a fork of `pullfrog` (MIT) with the `PULLFROG_*` names renamed to `KATAK_*`. Set the `KATAK_*` spelling in your workflow's `env:` block; the `PULLFROG_*` spelling keeps working for workflows written before the rename, and the `KATAK_*` spelling works for every name upstream still reads under `PULLFROG_*` (`utils/legacyEnv.ts` mirrors both ways at start-up; the `KATAK_*` value wins when both are set).
+
+| Variable | Effect |
+| --- | --- |
+| `API_URL` | katak API base. Defaults to `https://api.katak.review`; `https://` is enforced except for `localhost`. |
+| `KATAK_MODEL` | Override the model for this run (for example `openai-compatible/byok`, `anthropic/claude-opus-4-6`). |
+| `KATAK_AGENT` | Force a harness: `claude`, `codex` or `opencode`. |
+| `KATAK_OPENCODE_VERSION` | `1` pins OpenCode V1 when the checkout carries code only V1 can run; `2` (the default) is the `@opencode/cli` generation. |
+| `KATAK_CODENAV` | `1` / `0` forces the codenav rollout on or off. |
+| `KATAK_E2E_LENS_BUDGET_MS`, `KATAK_E2E_ACTIVITY_TIMEOUT_MS`, `KATAK_E2E_FIRST_EVENT_TIMEOUT_MS` | Watchdog budgets (subagent lens, activity, first event) for long-running runs. |
+| `KATAK_DISABLE_SECURITY_INSTRUCTIONS`, `KATAK_DISABLE_LEARNINGS_REFLECTION`, `KATAK_DISABLE_CHANGE_IMPACT` | Set to `1` to turn the named nudge off (testing and evaluation). |
+| `KATAK_FORCE_LOCAL_CLI` | `1` runs the bundled CLI instead of `npx katakreview@^<version>`. |
+| `KATAK_CONSOLE_URL` | Console base for links in run comments and errors. Defaults to `https://katak.review`. |
+
+Internal names (`KATAK_TEMP_DIR`, `KATAK_USAGE_SUMMARY_PATH`, `KATAK_MCP_PORT`, `KATAK_GATE_URL`, `KATAK_STATE_DIR`, `KATAK_BIN_NAME`) are set by the action or the CLI and are listed for completeness only.

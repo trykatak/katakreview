@@ -44,7 +44,7 @@ export const PROVIDER_DASHBOARDS: Record<string, ProviderDashboard> = {
     keys: "https://platform.claude.com/settings/keys",
   },
   "claude-plan": {
-    name: "Claude Pro/Max",
+    name: "Claude",
     credential: "CLAUDE_CODE_OAUTH_TOKEN",
     billing: "https://claude.ai/settings/billing",
     usage: "https://claude.ai/settings/usage",
@@ -56,7 +56,7 @@ export const PROVIDER_DASHBOARDS: Record<string, ProviderDashboard> = {
     keys: "https://platform.openai.com/api-keys",
   },
   "codex-plan": {
-    name: "ChatGPT/Codex",
+    name: "Codex / ChatGPT",
     credential: "CODEX_AUTH_JSON",
     billing: "https://chatgpt.com/#settings/Subscription",
     usage: "https://chatgpt.com/codex/settings/usage",
