@@ -1,4 +1,10 @@
 # KATAK ACTION — manual dogfood run against the checked-out commit
+#
+# Mirrors the workflow the console's /connect page writes: credentials come from
+# the katak vault for this org (default subscription, else the default
+# OpenAI-compatible provider → model openai-compatible/byok), fetched with the
+# job's OIDC token, so no provider key lives in this repo's secrets. katakreview
+# is not published to npm, so the action runs the CLI from this checkout.
 name: katak
 run-name: ${{ inputs.name || github.workflow }}
 on:
@@ -25,20 +31,30 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 1
+      - name: Fetch run credentials from katak
+        run: |
+          set -euo pipefail
+          IDT=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=katak-api" | jq -r .value)
+          CFG=$(curl -sf -H "Authorization: Bearer $IDT" "${{ secrets.API_URL || 'https://api.katak.review' }}/api/run/credentials") || { echo "::error::no subscription or default provider in katak console (Vault)"; exit 1; }
+          MODEL=$(jq -r '.model' <<<"$CFG")
+          {
+            echo "KATAK_MODEL<<KATAK_EOF"
+            echo "$MODEL"
+            echo "KATAK_EOF"
+          } >> "$GITHUB_ENV"
+          for K in $(jq -r '.env | keys[]' <<<"$CFG"); do
+            V=$(jq -r --arg k "$K" '.env[$k]' <<<"$CFG")
+            while IFS= read -r LINE; do [ -n "$LINE" ] && echo "::add-mask::$LINE"; done <<<"$V"
+            {
+              echo "$K<<KATAK_EOF"
+              echo "$V"
+              echo "KATAK_EOF"
+            } >> "$GITHUB_ENV"
+          done
       - name: Run agent
         uses: ./
         with:
           prompt: ${{ inputs.prompt }}
         env:
           API_URL: ${{ secrets.API_URL }}
-          # add any additional keys your agent(s) need
-          # optionally, comment out any you won't use
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          KATAK_FORCE_LOCAL_CLI: "1"
