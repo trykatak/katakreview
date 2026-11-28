@@ -84,9 +84,6 @@ export const JsonPayload = type({
   "checkRun?": type({ id: "string" }).or("undefined"),
   "generateSummary?": "boolean | undefined",
   "rollouts?": "string[] | undefined",
-  // KATAK SELFHOST: see `WriteablePayload.codexArm` in external.ts — the
-  // dispatcher's Codex-subscription flag, bridged into the codex grant in
-  // main.ts until the run-context endpoint (LUPI-46) exists.
   "codexArm?": "boolean | undefined",
 });
 
@@ -431,8 +428,6 @@ export function resolvePayload(
     checkRun: jsonPayload?.checkRun,
     generateSummary: jsonPayload?.generateSummary,
     rollouts: jsonPayload?.rollouts,
-    // KATAK SELFHOST: the dispatcher's Codex-subscription flag, bridged into the
-    // codex grant in main.ts (see `codexGranted` in utils/agent.ts, LUPI-46).
     codexArm: jsonPayload?.codexArm,
     // the `codenav` rollout, which `KATAK_CODENAV=1|0` forces either way for e2e runs. never
     // without a shell to run it in

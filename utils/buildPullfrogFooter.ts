@@ -125,8 +125,6 @@ function formatModelLabel(params: {
     const target = isAutoTier(params.clamped.from)
       ? "the intelligent tier"
       : `\`${resolveDisplayAlias(params.clamped.from)?.displayName ?? params.clamped.from}\``;
-    // SELFHOST (katak): no Router wallet, so every clamp remedy is "connect a
-    // provider key" — upstream distinguishes a card on file from a Router path.
     return `${base} (${target} needs a [provider key](${providerKeys}))`;
   }
   if (params.unselectedProxyDefault) {

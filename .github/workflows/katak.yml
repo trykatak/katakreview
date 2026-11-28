@@ -1,10 +1,4 @@
 # KATAK ACTION — manual dogfood run against the checked-out commit
-#
-# Mirrors the workflow the console's /connect page writes: credentials come from
-# the katak vault for this org (default subscription, else the default
-# OpenAI-compatible provider → model openai-compatible/byok), fetched with the
-# job's OIDC token, so no provider key lives in this repo's secrets. katakreview
-# is not published to npm, so the action runs the CLI from this checkout.
 name: katak
 run-name: ${{ inputs.name || github.workflow }}
 on:
@@ -36,7 +30,6 @@ jobs:
           KATAK_API: ${{ secrets.API_URL || 'https://api.katak.review' }}
         run: |
           set -euo pipefail
-          # never print a 200 body: it holds the credentials themselves
           IDT=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=katak-api" | jq -r .value)
           [ -n "$IDT" ] && [ "$IDT" != "null" ] || { echo "::error::the runner issued no OIDC token for audience katak-api (job needs id-token: write)"; exit 1; }
           CFG="$RUNNER_TEMP/katak-run-credentials.json"

@@ -136,15 +136,8 @@ describe("ci workflow consistency", () => {
   });
 });
 
-// KATAK SELFHOST: katakreview carries no pullfrog.com / Discord / X links in
-// what it shows users. upstream adds some every release, so this ratchets:
-// every match outside test/ and *.md must be in ACCEPTED_BRAND_LINKS, per file
-// and per URL. a new line fails here instead of reaching a run comment. prune
-// an entry when its line goes away.
 const BRAND_LINK = /[\w./%:#-]*(?:pullfrog\.com|discord\.gg|x\.com\/pullfrog)[\w./%#-]*/g;
 const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
-  // the spinner katakreview 1.0.0 wrote: isLiveChecklistCommentBody still looks for it, and the
-  // test quotes a list from that release
   "utils/leapingComment.ts": {
     "https://uploads.pullfrog.com/Progress%20Indicator.gif": 1,
   },

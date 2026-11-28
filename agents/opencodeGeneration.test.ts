@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** a run's first call, after the start-up shim mirrored `PULLFROG_*` to `KATAK_*` */
+/** the generation a fresh run picks, and the info lines it logs, with the start-up shim already applied */
 async function pick(env: Partial<Record<Pin, string>>): Promise<{ generation: number; lines: string }> {
   const saved = Object.fromEntries(PINS.map((name) => [name, process.env[name]]));
   for (const name of PINS) {

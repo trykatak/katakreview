@@ -203,11 +203,7 @@ describe("materializeVertexCredentials", () => {
   });
 });
 
-// KATAK SELFHOST: katak's dispatcher has no run-context endpoint yet, so
-// `repoSettings.codexHarness` is always the degraded default; the dispatch
-// payload's `codexArm` flag (stamped for Codex-subscription orgs) must still
-// select the codex harness. drop with the bridge once LUPI-46 ships.
-describe("codexGranted — katak bridge for payload.codexArm", () => {
+describe("codexGranted: the dispatch payload's codexArm counts as a grant until katak's dispatcher serves run-context (LUPI-46)", () => {
   function codexFor(payload: Payload, granted: boolean): boolean {
     return codexAllowed({
       granted: codexGranted({ granted, codexArm: payload.codexArm }),
