@@ -157,7 +157,7 @@ function disableCheckLine(owner: string, repo: string): string {
  * points at, so a summary that says "see the run logs" without linking them leaves the user
  * with no visible way to reach them (measured on a real failed check: the only link in the
  * panel was the off switch). Every finalizer's `detailsUrl` is the Actions run or the
- * pullfrog.com shortlink that redirects to it; undefined means no run ever existed.
+ * upstream URL shortener that redirects to it; undefined means no run ever existed.
  */
 function logsLine(detailsUrl: string | undefined): string {
   return detailsUrl ? `\n\n[View the run logs →](${detailsUrl})` : "";
