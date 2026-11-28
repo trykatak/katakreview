@@ -159,7 +159,7 @@ describe("validateAgentApiKey — opencode", () => {
         name,
         routerUnfunded: true,
       })
-    ).toThrow("Your Pullfrog Router balance is empty");
+    ).toThrow("Your katakpull Router balance is empty");
   });
 
   it("throws the auto-select path when the authorized set is empty", () => {
@@ -389,8 +389,8 @@ describe("formatApiKeyErrorSummary", () => {
       raw: "No API key found in this run",
     });
     expect(msg).toContain("**No API key found.**");
-    expect(msg).toContain("/console/acme#billing");
-    expect(msg).toContain("/console/acme/repo");
+    expect(msg).toContain("/orgs/acme/providers");
+    expect(msg).toContain("/repos/acme/repo");
   });
 
   it("renders the invalid-key body for any other auth error", () => {
@@ -401,11 +401,11 @@ describe("formatApiKeyErrorSummary", () => {
     });
     expect(msg).toContain("rejected");
     expect(msg).toContain("https://github.com/acme/repo/settings/secrets/actions");
-    // the key may live in Pullfrog's store instead, and only one of the two CTAs
+    // the key may live in the katak console instead, and only one of the two CTAs
     // can be right — so both have to be offered. assert the LABEL: the sibling
-    // `Model settings` link is `/console/acme/repo`, so a bare `/console/acme`
+    // `Model settings` link is `/repos/acme/repo`, so a bare `/orgs/acme`
     // substring passes against copy that never gained the store link at all.
-    expect(msg).toContain("[Pullfrog provider settings →](");
+    expect(msg).toContain("[katak provider settings →](");
   });
 
   // see #931 — OAuth-connection credentials aren't repo secrets, so the

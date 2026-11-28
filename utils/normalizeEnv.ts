@@ -60,8 +60,7 @@ export function readCustomHeaders(envVar: string): Record<string, string> {
   const parsed = parseCustomHeaders(process.env[envVar] ?? "");
   if (parsed.badLine) {
     throw new Error(
-      `Line ${parsed.badLine} of \`${envVar}\` is not a header. Write one \`Name: Value\` per line, in ASCII. ` +
-        "[Custom headers guide](https://pullfrog.com/docs/gateways#custom-headers)"
+      `Line ${parsed.badLine} of \`${envVar}\` is not a header. Write one \`Name: Value\` per line, in ASCII.`
     );
   }
   for (const value of Object.values(parsed.headers)) {

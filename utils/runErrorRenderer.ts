@@ -1,7 +1,7 @@
 /**
  * Classify + render the error thrown out of the main run try-block into the
  * markdown the user reads — the PR progress comment, and the same body under a
- * `### ❌ Pullfrog failed` banner in the GitHub Actions job summary.
+ * `### ❌ katakpull failed` banner in the GitHub Actions job summary.
  *
  * Every body names its cause, so none collapses to a bare "Run failed.": an
  * error nothing below recognizes is shown as-is under "An unrecognized error
@@ -79,7 +79,7 @@ import {
   TRIAL_SPENT_MARKER,
 } from "./apiKeys.ts";
 import { BillingError, formatBillingErrorSummary } from "./billingErrors.ts";
-import { DISCORD_LINK, renderFailure } from "./failureBody.ts";
+import { renderFailure, SUPPORT_LINK } from "./failureBody.ts";
 import { MODEL_ACCESS_MARKER } from "./modelAccess.ts";
 import { PROVIDER_DASHBOARDS } from "./providerDashboards.ts";
 import {
@@ -299,7 +299,7 @@ function formatProviderBillingExhausted(ctx: RenderContext): string {
 
   return renderFailure({
     headline: `Your ${ctx.account.phrase} is out of credit.`,
-    detail: "Top it up, then re-trigger Pullfrog.",
+    detail: "Top it up, then re-trigger katakpull.",
     details: providerResponse(ctx),
     links: ctx.account.billingUrl
       ? [{ label: `Top up ${ctx.account.name}`, url: ctx.account.billingUrl }]
@@ -322,7 +322,7 @@ function formatProviderUsageLimit(ctx: RenderContext): string {
   return renderFailure({
     headline: `Your ${ctx.account.phrase} has hit its usage limit.`,
     detail: ctx.account.subscription
-      ? `${resets}It resets on its own, so re-trigger after that, or connect an API key, which Pullfrog falls back to automatically.`
+      ? `${resets}It resets on its own, so re-trigger after that, or connect an API key, which katakpull falls back to automatically.`
       : `${resets}Raise the limit with the provider, or re-trigger once it resets.`,
     details: providerResponse(ctx),
     links: [providerLink(ctx.repo.owner), pickModelLink(ctx.repo)],
@@ -406,7 +406,7 @@ function formatProviderModelNotFound(ctx: RenderContext): string {
     headline: model
       ? `\`${model}\` isn't in OpenCode's catalog.`
       : "This repo's model isn't in OpenCode's catalog.",
-    detail: `Pick another model wherever this repo sets it: the Pullfrog console, the workflow's \`model\` input or the \`KATAK_MODEL\` variable.${suggested}`,
+    detail: `Pick another model wherever this repo sets it: the katak console, the workflow's \`model\` input or the \`KATAK_MODEL\` variable.${suggested}`,
     details: { summary: "OpenCode's response", text: ctx.errorMessage },
     links: [pickModelLink(ctx.repo)],
   });
@@ -416,7 +416,7 @@ function formatNoProviderAvailable(ctx: RenderContext): string {
   return renderFailure({
     headline: "The provider won't serve this model to this account.",
     detail:
-      "It's in the catalog, but this account's plan can't reach it, which often happens when Pullfrog auto-selects it. Pin a model for this repo, or connect the provider that was picked.",
+      "It's in the catalog, but this account's plan can't reach it, which often happens when katakpull auto-selects it. Pin a model for this repo, or connect the provider that was picked.",
     details: providerResponse(ctx),
     links: [pickModelLink(ctx.repo), providerLink(ctx.repo.owner)],
   });
@@ -438,7 +438,7 @@ function formatUnrecognized(ctx: RenderContext): string {
     headline: "An unrecognized error occurred.",
     detail: "The error is below.",
     error: ctx.errorMessage,
-    links: [DISCORD_LINK],
+    links: [SUPPORT_LINK],
   });
 }
 
@@ -522,11 +522,11 @@ function renderRunErrorBody(ctx: RenderContext): string {
   // a proxy run's key is one Pullfrog minted, so the customer has nothing to rotate.
   if (ctx.routerActive && isApiKeyAuthError(apiKeySource)) {
     return renderFailure({
-      headline: "Pullfrog's model credential for this run was refused.",
+      headline: "katakpull's model credential for this run was refused.",
       detail:
-        "This is on Pullfrog's side, not your key or balance. Re-trigger the run to try again.",
+        "This is on katakpull's side, not your key or balance. Re-trigger the run to try again.",
       details: providerResponse(ctx),
-      links: [DISCORD_LINK],
+      links: [SUPPORT_LINK],
     });
   }
   if (isApiKeyAuthError(apiKeySource)) {
@@ -559,10 +559,7 @@ function renderRunErrorBody(ctx: RenderContext): string {
       headline: `This run hit its ${timeout} time limit while still working.`,
       detail:
         "Give runs longer with `--timeout=2h` (or `--notimeout`) in this repo's instructions, or raise the workflow's `timeout` input if it sets one, since that input wins. A smaller PR or a lower effort also finishes sooner.",
-      links: [
-        { label: "Repo settings", url: repoConsoleUrl(ctx.repo) },
-        { label: "Flags", url: "https://pullfrog.com/docs/flags" },
-      ],
+      links: [{ label: "Repo settings", url: repoConsoleUrl(ctx.repo) }],
     });
   }
 
@@ -645,5 +642,5 @@ export function isUsageLimitFailure(input: {
 
 export function renderRunError(input: RenderRunErrorInput): RenderedRunError {
   const body = renderRunErrorBody({ ...input, account: resolveAccount(input) });
-  return { summary: `### ❌ Pullfrog failed\n\n${body}`, comment: body };
+  return { summary: `### ❌ katakpull failed\n\n${body}`, comment: body };
 }

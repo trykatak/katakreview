@@ -6,6 +6,7 @@ import {
   TRIAL_FUNDED_USD_LIMIT,
   TRIAL_PROXY_DISPLAY_NAME,
 } from "../models.ts";
+import { consoleHomeUrl, orgProvidersUrl } from "./consoleUrl.ts";
 
 export const KATAK_DIVIDER = "<!-- KATAK_DIVIDER_DO_NOT_REMOVE_PLZ -->";
 
@@ -70,7 +71,7 @@ export interface BuildPullfrogFooterParams {
   /** repo owner, used to deep-link the trial disclosure at that account's own
    * console rather than the generic landing page. */
   owner?: string | undefined;
-  /** a failure comment: no 𝕏 link, model nudge or trial disclosure under an error. */
+  /** a failure comment: no model nudge or trial disclosure under an error. */
   failed?: boolean | undefined;
 }
 
@@ -79,7 +80,9 @@ function formatModelLabel(params: {
   clamped?: ModelClamp | undefined;
   unselectedProxyDefault?: boolean | undefined;
   oss?: boolean | undefined;
+  owner?: string | undefined;
 }): string {
+  const providerKeys = orgProvidersUrl(params.owner ?? "");
   const slugAlias = resolveDisplayAlias(params.model);
   const alias =
     slugAlias ??
@@ -99,7 +102,7 @@ function formatModelLabel(params: {
   // before the generic clamp rendering below, so without this the maintainer
   // sees a model they never chose with no indication their pick was ignored.
   if (params.oss) {
-    const ossBase = `\`${modelName}\` (free via [Pullfrog for OSS](https://pullfrog.com/for-oss))`;
+    const ossBase = `\`${modelName}\` (free)`;
     if (params.clamped?.reason !== "oss") return ossBase;
     const configured = isAutoTier(params.clamped.from)
       ? "the intelligent tier"
@@ -107,7 +110,7 @@ function formatModelLabel(params: {
     // the clamp only fires for an OFF-allowlist pick now, so switching to a
     // funded model is the cheap remedy and has to be named first — naming only
     // BYOK is what left maintainers thinking the console offered them nothing.
-    return `${ossBase} (${configured} not used — pick one of the [funded models](https://pullfrog.com/docs/models#pullfrog-for-oss) or add a [provider key](https://pullfrog.com/docs/api-keys) to run your own)`;
+    return `${ossBase} (${configured} not used — pick one of the free models or add a [provider key](${providerKeys}) to run your own)`;
   }
   const base = alias?.isFree ? `\`${modelName}\` (free)` : `\`${modelName}\``;
   if (params.clamped?.reason === "trial") {
@@ -122,12 +125,12 @@ function formatModelLabel(params: {
     const target = isAutoTier(params.clamped.from)
       ? "the intelligent tier"
       : `\`${resolveDisplayAlias(params.clamped.from)?.displayName ?? params.clamped.from}\``;
-    return params.clamped.reason === "card"
-      ? `${base} (${target} needs a [card on file](https://pullfrog.com/docs/router))`
-      : `${base} (${target} needs a [provider key](https://pullfrog.com/docs/api-keys) — no Router support yet)`;
+    // SELFHOST (katak): no Router wallet, so every clamp remedy is "connect a
+    // provider key" — upstream distinguishes a card on file from a Router path.
+    return `${base} (${target} needs a [provider key](${providerKeys}))`;
   }
   if (params.unselectedProxyDefault) {
-    return `${base} (default — [pick a model](https://pullfrog.com/docs/models) for stronger reviews)`;
+    return `${base} (default — [pick a model](${consoleHomeUrl()}) for stronger reviews)`;
   }
   return base;
 }
@@ -155,14 +158,10 @@ function buildTrialDisclosure(params: {
   owner: string | undefined;
   creditsLeftUsd: number | undefined;
 }): string {
-  // a literal rather than `getApiUrl()`: this module is re-exported through
-  // `action/internal/index.ts` into CLIENT components, and `apiUrl.ts` reaches
-  // `@actions/core` through `cli.ts` — importing it here pulls node builtins
-  // into the browser bundle and fails the Turbopack build. every other link in
-  // this footer is already an absolute pullfrog.com URL for the same reason.
-  const consoleUrl = params.owner
-    ? `https://pullfrog.com/console/${params.owner}#billing`
-    : "https://pullfrog.com/console";
+  // SELFHOST (katak): the katak console, via the import-free `consoleUrl.ts`
+  // (this module is re-exported through `action/internal/index.ts` into CLIENT
+  // components and must not pull in node builtins).
+  const consoleUrl = params.owner ? orgProvidersUrl(params.owner) : consoleHomeUrl();
   const left =
     params.creditsLeftUsd === undefined
       ? ""
@@ -207,6 +206,7 @@ export function buildPullfrogFooter(params: BuildPullfrogFooterParams): string {
         clamped: params.clamped,
         unselectedProxyDefault: params.unselectedProxyDefault && !params.failed,
         oss: params.oss,
+        owner: params.owner,
       })}`
     );
   }

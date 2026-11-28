@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Pullfrog documentation
-    url: https://pullfrog.com/docs
-    about: Browse setup, configuration, and usage guides before opening an issue.
+  - name: katak console
+    url: https://katak.review/connect
+    about: Connect a repository and generate its workflow from the katak console before opening an issue.

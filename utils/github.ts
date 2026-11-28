@@ -6,6 +6,7 @@ import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
 import * as yes from "yes";
 import { apiFetch } from "./apiFetch.ts";
+import { connectPageUrl } from "./consoleUrl.ts";
 import { maskSecret } from "./secretCommands.ts";
 
 /** OIDC audience for Pullfrog API token exchanges */
@@ -510,19 +511,19 @@ export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<strin
   // local-dev only. see #739.
   if (process.env.GITHUB_ACTIONS === "true") {
     throw new Error(
-      "missing `permissions: id-token: write` on the Pullfrog workflow job.\n" +
+      "missing `permissions: id-token: write` on the katakpull workflow job.\n" +
         "\n" +
-        "Pullfrog mints short-lived GitHub App installation tokens via OIDC and\n" +
+        "katakpull mints short-lived GitHub App installation tokens via OIDC and\n" +
         "requires `id-token: write` to be granted at the job level. add the\n" +
         "following to your workflow yaml:\n" +
         "\n" +
         "  jobs:\n" +
-        "    pullfrog:\n" +
+        "    katak:\n" +
         "      permissions:\n" +
-        "        id-token: write   # mint Pullfrog installation tokens via OIDC\n" +
+        "        id-token: write   # mint katakpull installation tokens via OIDC\n" +
         "        contents: read    # for actions/checkout\n" +
         "\n" +
-        "see https://pullfrog.com/docs/custom-workflows#required-permissions for the full template."
+        `see the katak console's /connect page for the full template: ${connectPageUrl()}`
     );
   }
   // local development via GitHub App

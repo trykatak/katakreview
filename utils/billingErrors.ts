@@ -13,6 +13,7 @@
  */
 
 import { renderFailure } from "./failureBody.ts";
+import { orgProvidersUrl } from "./consoleUrl.ts";
 
 /**
  * Billing-layer error surfaced from `/api/proxy-token` as a 402. User-actionable,
@@ -60,7 +61,7 @@ export class TransientError extends Error {
 
   constructor(
     message: string,
-    detail = "This is on our side, and nothing was billed. The next run should succeed; if it keeps failing, check [status.pullfrog.com](https://status.pullfrog.com)."
+    detail = "This is on our side, and nothing was billed. The next run should succeed; if it keeps failing, contact your katak operator."
   ) {
     super(message);
     this.name = "TransientError";
@@ -69,13 +70,12 @@ export class TransientError extends Error {
 }
 
 /**
- * Deep link into the billing section of the failing account's console. Since
- * the billing + model-costs cards were merged into one `#billing` section,
- * every billing CTA points here. `owner` is the GitHub login of the repo's
- * account, the org or user that pays for this repo's runs.
+ * Deep link into the failing account's provider-keys page (SELFHOST (katak):
+ * the katak console's `/orgs/<owner>/providers`). `owner` is the GitHub login
+ * of the repo's account, the org or user that pays for this repo's runs.
  */
 function billingConsoleUrl(owner: string): string {
-  return `https://pullfrog.com/console/${encodeURIComponent(owner)}#billing`;
+  return orgProvidersUrl(owner);
 }
 
 /**

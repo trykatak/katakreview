@@ -8,9 +8,11 @@ export type FailureLink = { label: string; url: string };
  *
  * `error` is shown open, for when the error IS the explanation (an unrecognized
  * failure). `details` is collapsed, for output that backs up a headline we
- * already wrote. Free of imports: `billingErrors.ts` reaches client bundles
- * through `action/internal`.
+ * already wrote. Free of imports except `consoleUrl.ts` (itself import-free):
+ * `billingErrors.ts` reaches client bundles through `action/internal`.
  */
+
+import { consoleHomeUrl } from "./consoleUrl.ts";
 export function renderFailure(params: {
   headline: string;
   detail?: string | undefined;
@@ -43,7 +45,8 @@ function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-export const DISCORD_LINK: FailureLink = {
-  label: "Ask in Discord",
-  url: "https://discord.gg/8y96raFg8e",
+// SELFHOST (katak): support is the katak console, not a Discord server.
+export const SUPPORT_LINK: FailureLink = {
+  label: "Open the katak console",
+  url: consoleHomeUrl(),
 };

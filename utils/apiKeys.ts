@@ -18,9 +18,9 @@ import {
   TRIAL_FUNDED_USD_LIMIT,
   VERTEX_MODEL_ID_ENV,
 } from "../models.ts";
-import { getApiUrl } from "./apiUrl.ts";
+import { orgProvidersUrl, repoConsoleUrl as katakRepoConsoleUrl } from "./consoleUrl.ts";
 import { KATAK_DATA_DIR, unhostedSubscriptions } from "./codexHome.ts";
-import { DISCORD_LINK, type FailureLink, renderFailure } from "./failureBody.ts";
+import { type FailureLink, renderFailure, SUPPORT_LINK } from "./failureBody.ts";
 import { keylessRejection } from "./keylessAuth.ts";
 import { getModelsFailure } from "./openCodeModels.ts";
 import { PROVIDER_DASHBOARDS } from "./providerDashboards.ts";
@@ -89,7 +89,7 @@ export const SECRETS_UNAVAILABLE_MARKER = "couldn't load your stored secrets";
  * `formatApiKeyErrorSummary` rebuilds any body carrying `MISSING_KEY_MARKER`
  * that doesn't start with it, which would silently discard this copy.
  */
-export const ROUTER_UNFUNDED_MARKER = "Your Pullfrog Router balance is empty";
+export const ROUTER_UNFUNDED_MARKER = "Your katakpull Router balance is empty";
 
 /**
  * marker for the body a trial account gets once its funded credits are spent:
@@ -102,23 +102,23 @@ export const TRIAL_SPENT_MARKER = "reached the limit of your free trial credits"
 export function buildTrialSpentError(params: { owner: string }): string {
   return renderFailure({
     headline: `You've ${TRIAL_SPENT_MARKER}.`,
-    detail: `Your $${TRIAL_FUNDED_USD_LIMIT} of trial usage credits have been used up, so you'll need to connect a provider to continue using Pullfrog.`,
+    detail: `Your $${TRIAL_FUNDED_USD_LIMIT} of trial usage credits have been used up, so you'll need to connect a provider to continue using katakpull.`,
     links: [providerLink(params.owner)],
   });
 }
 
 /** the repo's console page: its model, instructions and scripts. */
 export function repoConsoleUrl(repo: { owner: string; name: string }): string {
-  return `${getApiUrl()}/console/${repo.owner}/${repo.name}`;
+  return katakRepoConsoleUrl(repo);
 }
 
 export function pickModelLink(repo: { owner: string; name: string }): FailureLink {
   return { label: "Pick another model", url: repoConsoleUrl(repo) };
 }
 
-/** the account console's billing card: provider keys, subscriptions and Router credit. */
+/** the org's provider-keys page. */
 export function providerLink(owner: string): FailureLink {
-  return { label: "Connect a provider", url: `${getApiUrl()}/console/${owner}#billing` };
+  return { label: "Connect a provider", url: orgProvidersUrl(owner) };
 }
 
 /**
@@ -202,17 +202,17 @@ function buildRouterUnfundedError(params: { owner: string }): string {
     headline: `${ROUTER_UNFUNDED_MARKER}, and this repo has no API key to fall back on.`,
     detail: "Add Router credit, or connect your own provider key or subscription.",
     links: [
-      { label: "Billing and providers", url: `${getApiUrl()}/console/${params.owner}#billing` },
+      { label: "Billing and providers", url: orgProvidersUrl(params.owner) },
     ],
   });
 }
 
 export function buildSecretsUnavailableError(): string {
   return renderFailure({
-    headline: `Pullfrog ${SECRETS_UNAVAILABLE_MARKER} for this run.`,
+    headline: `katakpull ${SECRETS_UNAVAILABLE_MARKER} for this run.`,
     detail:
-      "They're still saved; this is a temporary failure on our side. Re-trigger to try again, and tell us in Discord if it keeps happening.",
-    links: [DISCORD_LINK],
+      "They're still saved; this is a temporary failure on our side. Re-trigger to try again, and contact your katak operator if it keeps happening.",
+    links: [SUPPORT_LINK],
   });
 }
 
@@ -250,10 +250,10 @@ function buildMissingApiKeyError(params: {
     ? getModelManagedCredentials(params.model).find((name) => unhostedSubscriptions.has(name))
     : undefined;
   const remedy = envVarList
-    ? `It needs ${envVarList}. Connect it in Pullfrog or add it as a GitHub Actions secret, or pick a model you already have a key for.`
-    : "Pullfrog needs a key or subscription for at least one model provider. Connect one in Pullfrog, or add a key as a GitHub Actions secret.";
+    ? `It needs ${envVarList}. Connect it in the katak console or add it as a GitHub Actions secret, or pick a model you already have a key for.`
+    : "katakpull needs a key or subscription for at least one model provider. Connect one in the katak console, or add a key as a GitHub Actions secret.";
   const detail = unhosted
-    ? `Your ${SUBSCRIPTION_CREDENTIALS[unhosted]?.label} is stored, but this runner has no passwordless \`sudo\`, which Pullfrog needs to keep it in \`${KATAK_DATA_DIR}\`, out of the agent's reach. Allow passwordless \`sudo\` for the runner user, run on a GitHub-hosted runner, or add an API key.`
+    ? `Your ${SUBSCRIPTION_CREDENTIALS[unhosted]?.label} is stored, but this runner has no passwordless \`sudo\`, which katakpull needs to keep it in \`${KATAK_DATA_DIR}\`, out of the agent's reach. Allow passwordless \`sudo\` for the runner user, run on a GitHub-hosted runner, or add an API key.`
     : hasOpenAICompatibleEndpoint()
       ? `${remedy} An OpenAI-compatible endpoint is connected: to run on it, pick it under Manual › Custom.`
       : remedy;
@@ -281,14 +281,15 @@ function buildSetupError(params: {
   where: string;
   env: string[];
   note?: string | undefined;
-  guide: string;
 }): string {
   const missing = params.missing.map((name) => `\`${name}\``).join(", ");
   return [
     `${params.provider} ${BYOK_CONFIG_MARKER} ${missing}. ${params.where}`,
     `\`\`\`yaml\n${params.env.join("\n")}\n\`\`\``,
-    `${params.note ? `${params.note} ` : ""}[${params.provider} setup guide](${params.guide})`,
-  ].join("\n\n");
+    params.note,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function secretsUrl(params: { owner: string; name: string }): string {
@@ -310,7 +311,6 @@ function buildBedrockSetupError(params: {
       `${BEDROCK_MODEL_ID_ENV}: \${{ secrets.${BEDROCK_MODEL_ID_ENV} }}`,
     ],
     note: "`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (plus `AWS_SESSION_TOKEN` if you use one) can replace the bearer token.",
-    guide: "https://pullfrog.com/docs/bedrock",
   });
 }
 
@@ -325,7 +325,6 @@ function buildVertexSetupError(params: { owner: string; name: string; missing: s
       `${VERTEX_LOCATION_ENV}: global`,
       `${VERTEX_MODEL_ID_ENV}: <vertex-model-id>`,
     ],
-    guide: "https://pullfrog.com/docs/vertex",
   });
 }
 
@@ -338,7 +337,7 @@ function buildOpenAICompatibleSetupError(params: {
   return buildSetupError({
     provider: "OpenAI-compatible endpoint",
     missing: params.missing,
-    where: `Set them on the OpenAI-compatible provider in [Pullfrog's provider settings](${getApiUrl()}/console/${params.owner}#billing), or in the workflow's \`env:\` block with the key as an [Actions secret](${secretsUrl(params)}):`,
+    where: `Set them on the OpenAI-compatible provider in [the katak console's provider settings](${orgProvidersUrl(params.owner)}), or in the workflow's \`env:\` block with the key as an [Actions secret](${secretsUrl(params)}):`,
     env: [
       `${params.env.baseUrl}: https://your-endpoint.example.com/v1`,
       `${params.env.apiKey}: \${{ secrets.${params.env.apiKey} }}`,
@@ -346,8 +345,7 @@ function buildOpenAICompatibleSetupError(params: {
       `${params.env.context}: "128000"`,
       `${params.env.maxOutput}: "16384"`,
     ],
-    note: "Use the real context and output limits of the model your endpoint serves: Pullfrog can't discover them, and without them long runs grow until the endpoint refuses them.",
-    guide: "https://pullfrog.com/docs/openai-compatible",
+    note: "Use the real context and output limits of the model your endpoint serves: katakpull can't discover them, and without them long runs grow until the endpoint refuses them.",
   });
 }
 
@@ -355,7 +353,7 @@ function buildAzureSetupError(params: { owner: string; name: string; missing: st
   return buildSetupError({
     provider: "Azure OpenAI",
     missing: params.missing,
-    where: `Set them on the Azure OpenAI provider in [Pullfrog's provider settings](${getApiUrl()}/console/${params.owner}#billing), or in the workflow's \`env:\` block with the key as an [Actions secret](${secretsUrl(params)}):`,
+    where: `Set them on the Azure OpenAI provider in [the katak console's provider settings](${orgProvidersUrl(params.owner)}), or in the workflow's \`env:\` block with the key as an [Actions secret](${secretsUrl(params)}):`,
     env: [
       `${AZURE_RESOURCE_NAME_ENV}: <name>`,
       `${AZURE_API_KEY_ENV}: \${{ secrets.${AZURE_API_KEY_ENV} }}`,
@@ -363,8 +361,7 @@ function buildAzureSetupError(params: { owner: string; name: string; missing: st
       `${AZURE_CONTEXT_ENV}: "400000"`,
       `${AZURE_MAX_OUTPUT_ENV}: "128000"`,
     ],
-    note: `\`${AZURE_RESOURCE_NAME_ENV}\` is the \`<name>\` in \`https://<name>.openai.azure.com\`, and \`${AZURE_DEPLOYMENT_ENV}\` is the deployment's name, not the model it serves. Use that model's real context and output limits: Pullfrog can't discover them, and without them long runs grow until Azure refuses them.`,
-    guide: "https://pullfrog.com/docs/azure",
+    note: `\`${AZURE_RESOURCE_NAME_ENV}\` is the \`<name>\` in \`https://<name>.openai.azure.com\`, and \`${AZURE_DEPLOYMENT_ENV}\` is the deployment's name, not the model it serves. Use that model's real context and output limits: katakpull can't discover them, and without them long runs grow until Azure refuses them.`,
   });
 }
 
@@ -868,13 +865,13 @@ export function buildRejectedCredentialError(params: {
   const keysUrl = provider ? PROVIDER_DASHBOARDS[provider.id]?.keys : undefined;
   const update: FailureLink = params.inPullfrogStore
     ? {
-        label: "Update it in Pullfrog",
-        url: `${getApiUrl()}/console/${params.owner}/${params.name}`,
+        label: "Update it in the katak console",
+        url: repoConsoleUrl(params),
       }
     : { label: "Update the Actions secret", url: secretsUrl(params) };
   return renderFailure({
     headline: `Your ${provider ? `${provider.displayName} key` : "key"} \`${params.credential}\` ${CREDENTIAL_REJECTED_MARKER}.`,
-    detail: `Issue a new key and update the copy ${params.inPullfrogStore ? "stored in Pullfrog" : "in this repo's GitHub Actions secrets"}.`,
+    detail: `Issue a new key and update the copy ${params.inPullfrogStore ? "stored in the katak console" : "in this repo's GitHub Actions secrets"}.`,
     details,
     links: keysUrl ? [{ label: "Issue a new key", url: keysUrl }, update] : [update],
   });
@@ -889,11 +886,11 @@ function buildKeylessRejectedError(params: {
 }): string {
   const fix: FailureLink = {
     label: "Check keyless auth",
-    url: `${getApiUrl()}/console/${params.owner}#billing`,
+    url: orgProvidersUrl(params.owner),
   };
   return renderFailure({
     headline: `Your ${params.name} ${KEYLESS_UNUSABLE_MARKER}.`,
-    detail: `No other ${params.name} credential is set up to fall back to. If the provider refused the exchange, check that its rule matches this repo's Pullfrog runs.`,
+    detail: `No other ${params.name} credential is set up to fall back to. If the provider refused the exchange, check that its rule matches this repo's katakpull runs.`,
     details: { summary: "Why", text: params.reason },
     links:
       params.provider === "anthropic"
@@ -976,7 +973,7 @@ function describeRefusal(params: { credential: RefusedCredential; owner: string;
     const reset = verdict.resetAt
       ? `, which resets at **${verdict.resetAt.toISOString().slice(0, 16).replace("T", " ")} UTC**`
       : "";
-    return `${what} has hit its usage limit${reset}. Re-trigger after it resets, or add an API key for this provider, which Pullfrog falls back to automatically.`;
+    return `${what} has hit its usage limit${reset}. Re-trigger after it resets, or add an API key for this provider, which katakpull falls back to automatically.`;
   }
   if (verdict.status === "exhausted") {
     return `${what} is out of credit or quota. ${dashboard ? `[Add credit](${dashboard.billing})` : "Add credit"} with the provider, or raise its quota.`;
@@ -989,7 +986,7 @@ function describeRefusal(params: { credential: RefusedCredential; owner: string;
   const where =
     credential.source === "workflow"
       ? `in [this repo's GitHub Actions secrets](${secretsUrl(params)})`
-      : `in [Pullfrog](${getApiUrl()}/console/${params.owner}#billing)`;
+      : `in [the katak console](${orgProvidersUrl(params.owner)})`;
   if (credential.unsendable) {
     return `${what} contains a line break, smart quote or other non-ASCII character, so it can't be sent as an HTTP header. Re-save it as plain text ${where}; the key itself is likely fine.`;
   }
@@ -1034,7 +1031,7 @@ export function formatApiKeyErrorSummary(params: {
     const reset = CLAUDE_SESSION_LIMIT_PATTERN.exec(params.raw)?.[1]?.trim();
     return renderFailure({
       headline: "Your Claude subscription has hit its usage limit.",
-      detail: `${reset ? `It resets at **${reset}**. ` : ""}Re-trigger after that, or connect an Anthropic API key, which Pullfrog falls back to automatically.`,
+      detail: `${reset ? `It resets at **${reset}**. ` : ""}Re-trigger after that, or connect an Anthropic API key, which katakpull falls back to automatically.`,
       details,
       links: [providerLink(params.owner)],
     });
@@ -1049,8 +1046,8 @@ export function formatApiKeyErrorSummary(params: {
         "It contains a line break, smart quote or other non-ASCII character, usually from a key pasted out of a document. Re-save it as plain text on one line; the key itself is likely fine.",
       links: [
         {
-          label: "Pullfrog provider settings",
-          url: `${getApiUrl()}/console/${params.owner}#billing`,
+          label: "katak provider settings",
+          url: orgProvidersUrl(params.owner),
         },
         { label: "GitHub Actions secrets", url: secretsUrl(params) },
       ],
@@ -1120,12 +1117,12 @@ export function formatApiKeyErrorSummary(params: {
   return renderFailure({
     headline: `Your ${providerDisplayName(params.model?.split("/")[0]) ?? "model provider"} API key was rejected.`,
     detail:
-      "Issue a new key with the provider, then update the copy Pullfrog uses, in Pullfrog or in this repo's GitHub Actions secrets.",
+      "Issue a new key with the provider, then update the copy katakpull uses, in the katak console or in this repo's GitHub Actions secrets.",
     details,
     links: [
       {
-        label: "Pullfrog provider settings",
-        url: `${getApiUrl()}/console/${params.owner}#billing`,
+        label: "katak provider settings",
+        url: orgProvidersUrl(params.owner),
       },
       { label: "GitHub Actions secrets", url: secretsUrl(params) },
     ],
