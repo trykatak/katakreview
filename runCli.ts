@@ -11,7 +11,6 @@ interface RunPullfrogCliParams {
 }
 
 interface RuntimeContext {
-  actionRef: string | undefined;
   actionRepository: string | undefined;
   actionRoot: string;
   nodeBinDir: string;
@@ -154,7 +153,6 @@ function createRuntimeContext(): RuntimeContext {
   env.PULLFROG_NODE = process.execPath;
 
   return {
-    actionRef: process.env.GITHUB_ACTION_REF,
     actionRepository: process.env.GITHUB_ACTION_REPOSITORY,
     actionRoot,
     nodeBinDir,
@@ -363,13 +361,26 @@ function runLocalCli(context: RuntimeContext, cliArgs: string[]): void {
   });
 }
 
-async function runPullfrogCliInner(context: RuntimeContext, cliArgs: string[]): Promise<void> {
-  if (process.env.KATAK_FORCE_LOCAL_CLI === "1") {
-    runLocalCli(context, cliArgs);
-    return;
+/**
+ * katakreview is not published to npm, so every ref of trykatak/katakreview
+ * runs the CLI bundled with the action instead of `npx katakreview@^<version>`.
+ */
+export function resolveCliLaunch(params: {
+  actionRepository: string | undefined;
+  forceLocal: string | undefined;
+}): "local" | "package" {
+  if (params.forceLocal === "1" || params.actionRepository === "trykatak/katakreview") {
+    return "local";
   }
+  return "package";
+}
 
-  if (context.actionRef === "main" && context.actionRepository === "trykatak/katakreview") {
+async function runPullfrogCliInner(context: RuntimeContext, cliArgs: string[]): Promise<void> {
+  const launch = resolveCliLaunch({
+    actionRepository: context.actionRepository,
+    forceLocal: process.env.KATAK_FORCE_LOCAL_CLI,
+  });
+  if (launch === "local") {
     runLocalCli(context, cliArgs);
     return;
   }

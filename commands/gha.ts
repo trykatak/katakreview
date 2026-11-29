@@ -16,7 +16,7 @@ process.env.PATH = `${dirname(process.execPath)}:${process.env.PATH}`;
 const STATE_TOKEN = "token";
 
 /** `runs.using: node24`; the runtime reaches node 22+ APIs (`Promise.withResolvers`, `Promise.try`) */
-const MIN_NODE_MAJOR = 24;
+export const MIN_NODE_MAJOR = 24;
 
 /**
  * a Volta/asdf/mise `npx` shim answers `--version`, so the bootstrap's PATH walk accepts it,
