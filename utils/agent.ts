@@ -288,22 +288,13 @@ export function resolveAgent(ctx: ResolveAgentInput): Agent {
   return agents.opencode;
 }
 
-/**
- * KATAK SELFHOST: the codex grant for a run. upstream takes it from
- * `runContext.repoSettings.codexHarness` alone, which on katak is always the
- * degraded default (`false`) until the dispatcher serves
- * `GET /api/repo/:owner/:repo/run-context` (LUPI-46). katak's webhook still
- * stamps `codexArm: true` on the dispatch payload for orgs whose default
- * credential is a Codex subscription, so that flag grants the harness too.
- * Remove this (and `WriteablePayload.codexArm`) once run-context ships.
- */
 export function codexGranted(input: {
   granted: boolean;
   codexArm: boolean | undefined;
 }): boolean {
   if (input.granted) return true;
   if (input.codexArm === true) {
-    log.info("» codex: granted by payload codexArm (katak bridge, LUPI-46)");
+    log.info("» codex: granted by payload codexArm");
     return true;
   }
   return false;

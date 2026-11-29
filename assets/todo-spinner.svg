@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>
+    .arc { transform-origin: 8px 8px; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .arc { animation: none; } }
+    @media (prefers-color-scheme: dark) { .track { stroke: #e6edf3; } .arc { stroke: #58a6ff; } }
+  </style>
+  <circle class="track" cx="8" cy="8" r="6" fill="none" stroke="#1b1f24" stroke-opacity=".2" stroke-width="2"/>
+  <circle class="arc" cx="8" cy="8" r="6" fill="none" stroke="#0969da" stroke-width="2" stroke-linecap="round" stroke-dasharray="10.47 27.23"/>
+</svg>

@@ -491,8 +491,6 @@ export async function main(): Promise<MainResult> {
     await using gitAuthServer = await startGitAuthServer(tmpdir);
     setGitAuthServer(gitAuthServer);
 
-    // KATAK SELFHOST: `codexGranted` ORs the dispatch payload's `codexArm` into
-    // the grant until katak's dispatcher serves run-context (LUPI-46).
     const codexAgent = codexAllowed({
       granted: codexGranted({
         granted: runContext.repoSettings.codexHarness,

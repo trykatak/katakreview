@@ -1,7 +1,11 @@
 // changes to mode definitions should be reflected in docs/content/docs/instructions.mdx
 import { REVIEWER_AGENT_NAME } from "./agents/reviewer.ts";
-import { type AgentId, formatMcpToolRef, pullfrogMcpName } from "./external.ts";
-import { DEFAULT_BOT_LOGIN } from "./utils/runContext.ts";
+import {
+  type AgentId,
+  DEFAULT_BOT_LOGIN,
+  formatMcpToolRef,
+  pullfrogMcpName,
+} from "./external.ts";
 
 export interface Mode {
   name: string;
@@ -88,14 +92,9 @@ export function computeModes(params: {
 }): Mode[] {
   const agentId = params.agentId;
   const signedCommits = params.signedCommits ?? false;
-  // KATAK SELFHOST: defaults to katak's App bot (upstream: pullfrog[bot]).
   const botLogin = params.botLogin ?? DEFAULT_BOT_LOGIN;
   const t = (toolName: string) => formatMcpToolRef(agentId, toolName);
-  // an owner on its own App still has threads the shared App opened before the switch.
-  const selfAuthor =
-    botLogin === DEFAULT_BOT_LOGIN
-      ? `\`author=${DEFAULT_BOT_LOGIN}\``
-      : `\`author=${botLogin}\` or \`author=${DEFAULT_BOT_LOGIN}\``;
+  const selfAuthor = `\`author=${botLogin}\``;
   // signed-commits mode swaps the local-commit + push flow for the
   // commit_changes tool (API-created, GitHub-signed commits — no push step)
   const commitStep = signedCommits

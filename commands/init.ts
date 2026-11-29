@@ -174,10 +174,7 @@ function installationConfigUrl(ctx: { owner: string; installationId: number; isO
     : `https://github.com/settings/installations/${ctx.installationId}`;
 }
 
-/**
- * Where the terminal hands off: the repo's page in the katak console
- * (SELFHOST (katak); upstream sent `?repo=` to its hosted console's wizard).
- */
+/** Where the terminal hands off: the repo's page in the katak console. */
 function consoleUrl(ctx: { owner: string; repo: string }) {
   return repoConsoleUrl({ owner: ctx.owner, name: ctx.repo });
 }

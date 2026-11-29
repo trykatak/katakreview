@@ -6,7 +6,7 @@ import {
   TRIAL_FUNDED_USD_LIMIT,
   TRIAL_PROXY_DISPLAY_NAME,
 } from "../models.ts";
-import { consoleHomeUrl, orgProvidersUrl } from "./consoleUrl.ts";
+import { consoleHomeUrl, providerKeysUrl } from "./consoleUrl.ts";
 
 export const KATAK_DIVIDER = "<!-- KATAK_DIVIDER_DO_NOT_REMOVE_PLZ -->";
 
@@ -82,7 +82,7 @@ function formatModelLabel(params: {
   oss?: boolean | undefined;
   owner?: string | undefined;
 }): string {
-  const providerKeys = orgProvidersUrl(params.owner ?? "");
+  const providerKeys = providerKeysUrl(params.owner);
   const slugAlias = resolveDisplayAlias(params.model);
   const alias =
     slugAlias ??
@@ -125,8 +125,6 @@ function formatModelLabel(params: {
     const target = isAutoTier(params.clamped.from)
       ? "the intelligent tier"
       : `\`${resolveDisplayAlias(params.clamped.from)?.displayName ?? params.clamped.from}\``;
-    // SELFHOST (katak): no Router wallet, so every clamp remedy is "connect a
-    // provider key" — upstream distinguishes a card on file from a Router path.
     return `${base} (${target} needs a [provider key](${providerKeys}))`;
   }
   if (params.unselectedProxyDefault) {
@@ -158,10 +156,7 @@ function buildTrialDisclosure(params: {
   owner: string | undefined;
   creditsLeftUsd: number | undefined;
 }): string {
-  // SELFHOST (katak): the katak console, via the import-free `consoleUrl.ts`
-  // (this module is re-exported through `action/internal/index.ts` into CLIENT
-  // components and must not pull in node builtins).
-  const consoleUrl = params.owner ? orgProvidersUrl(params.owner) : consoleHomeUrl();
+  const consoleUrl = providerKeysUrl(params.owner);
   const left =
     params.creditsLeftUsd === undefined
       ? ""
@@ -211,14 +206,12 @@ export function buildPullfrogFooter(params: BuildPullfrogFooterParams): string {
     );
   }
 
-  const allParts = [...parts];
-
   const disclosure =
     params.clamped?.reason === "trial" && !params.failed
       ? `${buildTrialDisclosure({ owner: params.owner, creditsLeftUsd: params.clamped.creditsLeftUsd })}\n\n`
       : "";
 
-  return `\n\n${KATAK_DIVIDER}\n${disclosure}<sup>${allParts.join(" ｜ ")}</sup>`;
+  return `\n\n${KATAK_DIVIDER}\n${disclosure}<sup>${parts.join(" ｜ ")}</sup>`;
 }
 
 /**

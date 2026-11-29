@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import * as yes from "yes";
-import type { PushPermission, ShellPermission } from "../external.ts";
+import {
+  DEFAULT_BOT_LOGIN,
+  DEFAULT_BOT_USER_ID,
+  type PushPermission,
+  type ShellPermission,
+} from "../external.ts";
 import type { ProviderConfig, RouterTier } from "../models.ts";
 import { apiFetch } from "./apiFetch.ts";
 import type { CommercialRefusal } from "./billingErrors.ts";
@@ -144,17 +149,6 @@ export interface ModelRegistry {
   /** the harness CLIs the server's registry was written against. see `getHarnessPins`. */
   harnessPins: Record<string, string>;
 }
-
-/**
- * KATAK SELFHOST: the GitHub App bot every katak run operates as —
- * `<KATAK_BOT_SLUG>[bot]`, the dispatcher's own App (upstream defaults to
- * pullfrog[bot]). until the dispatcher serves `GET /api/repo/:owner/:repo/run-context`
- * (LUPI-46) every run takes these defaults, so they must be katak's: the login
- * is the git author for commits and the login the review prompt and the
- * own-thread checks recognise. `KATAK_BOT_LOGIN` / `KATAK_BOT_USER_ID` override.
- */
-export const DEFAULT_BOT_LOGIN = process.env.KATAK_BOT_LOGIN?.trim() || "katak-review[bot]";
-export const DEFAULT_BOT_USER_ID = process.env.KATAK_BOT_USER_ID?.trim() || "332792006";
 
 const defaultSettings: RepoSettings = {
   model: null,

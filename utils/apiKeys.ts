@@ -18,7 +18,7 @@ import {
   TRIAL_FUNDED_USD_LIMIT,
   VERTEX_MODEL_ID_ENV,
 } from "../models.ts";
-import { orgProvidersUrl, repoConsoleUrl as katakRepoConsoleUrl } from "./consoleUrl.ts";
+import { orgProvidersUrl, repoConsoleUrl } from "./consoleUrl.ts";
 import { KATAK_DATA_DIR, unhostedSubscriptions } from "./codexHome.ts";
 import { type FailureLink, renderFailure, SUPPORT_LINK } from "./failureBody.ts";
 import { keylessRejection } from "./keylessAuth.ts";
@@ -105,11 +105,6 @@ export function buildTrialSpentError(params: { owner: string }): string {
     detail: `Your $${TRIAL_FUNDED_USD_LIMIT} of trial usage credits have been used up, so you'll need to connect a provider to continue using katakpull.`,
     links: [providerLink(params.owner)],
   });
-}
-
-/** the repo's console page: its model, instructions and scripts. */
-export function repoConsoleUrl(repo: { owner: string; name: string }): string {
-  return katakRepoConsoleUrl(repo);
 }
 
 export function pickModelLink(repo: { owner: string; name: string }): FailureLink {

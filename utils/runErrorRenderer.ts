@@ -74,11 +74,11 @@ import {
   providerDisplayName,
   providerLink,
   ROUTER_UNFUNDED_MARKER,
-  repoConsoleUrl,
   SECRETS_UNAVAILABLE_MARKER,
   TRIAL_SPENT_MARKER,
 } from "./apiKeys.ts";
 import { BillingError, formatBillingErrorSummary } from "./billingErrors.ts";
+import { repoConsoleUrl } from "./consoleUrl.ts";
 import { renderFailure, SUPPORT_LINK } from "./failureBody.ts";
 import { MODEL_ACCESS_MARKER } from "./modelAccess.ts";
 import { PROVIDER_DASHBOARDS } from "./providerDashboards.ts";

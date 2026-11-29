@@ -1,3 +1,5 @@
+import { consoleHomeUrl } from "./consoleUrl.ts";
+
 export type FailureLink = { label: string; url: string };
 
 /**
@@ -11,8 +13,6 @@ export type FailureLink = { label: string; url: string };
  * already wrote. Free of imports except `consoleUrl.ts` (itself import-free):
  * `billingErrors.ts` reaches client bundles through `action/internal`.
  */
-
-import { consoleHomeUrl } from "./consoleUrl.ts";
 export function renderFailure(params: {
   headline: string;
   detail?: string | undefined;
@@ -45,7 +45,6 @@ function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-// SELFHOST (katak): support is the katak console, not a Discord server.
 export const SUPPORT_LINK: FailureLink = {
   label: "Open the katak console",
   url: consoleHomeUrl(),

@@ -70,9 +70,8 @@ export class TransientError extends Error {
 }
 
 /**
- * Deep link into the failing account's provider-keys page (SELFHOST (katak):
- * the katak console's `/orgs/<owner>/providers`). `owner` is the GitHub login
- * of the repo's account, the org or user that pays for this repo's runs.
+ * Deep link into the failing account's provider-keys page. `owner` is the GitHub login of the
+ * repo's account, the org or user that pays for this repo's runs.
  */
 function billingConsoleUrl(owner: string): string {
   return orgProvidersUrl(owner);
