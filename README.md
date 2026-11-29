@@ -1,184 +1,63 @@
-<p align="center">
-  <h1 align="center">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://pullfrog.com/frog-squircle-200px.png">
-      <img src="https://pullfrog.com/frog-green-200px.png" width="25px" align="center" alt="Green Pullfrog logo" />
-    </picture><br />
-    Pullfrog
-  </h1>
-  <p align="center">
-    The BYOK CodeRabbit that runs in your GitHub Actions
-  </p>
-</p>
+# katakreview
 
-<p align="center">
-  <a href="https://pullfrog.com">pullfrog.com</a> · <a href="https://pullfrog.com/docs">Docs</a> · <a href="https://pullfrog.com/console">Console</a> · <a href="https://discord.gg/8y96raFg8e">Discord</a>
-</p>
+The GitHub Action behind [katak](https://katak.review), a code review bot that runs in your own GitHub Actions.
 
-<br/>
+`katakreview` is a fork of the MIT-licensed [pullfrog/pullfrog](https://github.com/pullfrog/pullfrog). It keeps upstream's agent runtime and adds katak's self-host patches: the action talks to `https://api.katak.review` and reads its settings under `KATAK_*`.
 
-> **New** — Pullfrog is now [free for personal and open-source usage](https://pullfrog.com/blog/free-for-open-source).
+[Console](https://katak.review/dashboard)
 
-## What is Pullfrog?
+## What katak does
 
-Pullfrog is the BYOK CodeRabbit that runs in your GitHub Actions. It listens for GitHub events — PRs opened, issues created, reviews submitted, CI failures — and triggers agent runs based on your configuration, via a `pullfrog.yml` workflow that uses this open-source action. You control the infrastructure, the keys, and the costs.
+A pull request event reaches katak's API, and the API starts this action from a workflow in your repository. The action wraps the vendor's real agent, Claude Code, Codex or OpenCode. The agent reads the repo-level config you already keep for it: `CLAUDE.md` or `AGENTS.md`, skills, custom commands, and repo-level MCP servers.
 
-Pullfrog is not an agent itself. It wraps vanilla **[Claude Code](https://github.com/anthropics/claude-code)**, **[Codex](https://github.com/openai/codex)**, and **[OpenCode](https://github.com/anomalyco/opencode)**, selecting the one that matches your BYOK or bring-your-own-subscription configuration — so every run uses the vendor's real agent, and it reads the repo-level config you already keep for it: `CLAUDE.md` or `AGENTS.md`, skills, custom commands, and repo-level MCP servers.
+Out of the box, with the default repository settings, katak:
 
-Out of the box, it can:
+- **Reviews pull requests.** A pull request that opens, becomes ready for review, or gets a review requested receives a review.
+- **Re-reviews new commits.** Every push gets a review of the changes since the previous review.
+- **Runs any task on mention.** An owner, member or collaborator mentions `@katak-review` in an issue or pull request comment and states the task. A mention without a task on a pull request asks for a review.
 
-- **Review new PRs** — auto-review every incoming PR; the review verdict can gate merges via requireable status checks.
-- **Address reviews** — leave review comments on a Pullfrog PR as you would for a human colleague, and it addresses them.
-- **Autofix CI** — Pullfrog detects CI failures on its own PRs and attempts a fix. It can be configured to fix human PRs too.
-- **Autofix merge conflicts** — keep PRs mergeable without hand-resolving.
-- **Triage issues** — respond to common questions, apply labels, link related issues and PRs, or draft implementation plans.
-- **Anything ad hoc** — tag `@pullfrog` in any issue, PR, or comment. It pulls in the surrounding context and figures out what to do. Prompt from the [console](https://pullfrog.com/console) for anything else.
-
-Each automation can be toggled from the dashboard and customized with per-trigger instructions.
+Review of fork pull requests is off by default. Settings saved on the repository's console page take precedence. Without them katak reads a `.katak.yml` file in the repository, and falls back to the defaults.
 
 ## Get started
 
-Run one command in any local repo:
+1. Sign in to the [console](https://katak.review/dashboard) and install the katak GitHub App on your GitHub organization.
+2. Store a default credential for the organization in the Vault. Use Subscriptions for a Claude, Codex or Grok login, or Providers for a provider key.
+3. Open the repository's page in the console and choose **Enable bot**. katak adds `katak.yml` to the repository. On a protected default branch it opens a pull request for the file, and the bot starts when that pull request merges.
 
-```sh
-npx pullfrog init
-```
+The repository's page also has a copy-paste template for each kind of runner: GitHub's cloud runners with credentials from katak, or your own runners with repository secrets.
 
-Or [install from the browser](https://pullfrog.com/console). Setup takes about two minutes: install the GitHub App, add the `pullfrog.yml` workflow with one click, and pick a model. See [getting started](https://pullfrog.com/docs/getting-started).
+## Where a run gets its credentials
 
-## Runs on the subscription you already pay for
+`katak.yml` gives the job `id-token: write`. With the run's OIDC token the workflow calls `GET /api/run/credentials`, which returns the organization's default credential: a subscription with its model, or the default OpenAI-compatible provider as the model `openai-compatible/byok`. The workflow exports the response as environment variables. A repository can pass a provider key of its own in the `env:` block instead.
 
-No API key required. Connect a coding-agent plan once and every run bills against it:
+## What a run gets
 
-| Plan | Connect with |
+- **MCP tools for GitHub.** A purpose-built MCP server covers git and GitHub operations: creating pull requests, leaving reviews and comments, reading CI logs, and managing issues. Each operation goes through the action's permission layer.
+- **A sandboxed shell.** Shell commands run in an isolated subprocess. With `shell: restricted`, secrets are filtered out of its environment.
+- **Short-lived credentials.** Each GitHub operation uses an installation token. The post step revokes it when the run ends. Keys are masked in logs, and only the necessary environment variables reach the agent.
+- **A headless browser.** The action installs a browser that the agent can drive for end-to-end tests and screenshots.
+
+## Use the action in your own workflow
+
+Any workflow in a repository with the katak App installed can call the action as a step. Give the job `permissions: id-token: write` and `contents: read`, and pass a credential the way your `katak.yml` does.
+
+| Input | Effect |
 | --- | --- |
-| [Claude](https://pullfrog.com/docs/claude) | `npx pullfrog auth claude` |
-| [Codex / ChatGPT](https://pullfrog.com/docs/codex) | `npx pullfrog auth codex` |
-| [Grok](https://pullfrog.com/docs/grok) | `npx pullfrog auth grok` |
-| [Kimi Code](https://pullfrog.com/docs/kimi-code) | a Kimi Code key as `KIMI_API_KEY` |
-| [OpenCode Go](https://pullfrog.com/docs/providers#opencode-zen-and-opencode-go) | an OpenCode key as `OPENCODE_API_KEY` |
+| `prompt` | The task for the agent. katak's own runs send a JSON payload in it. |
+| `prompt_file` | Path to a file with the prompt, relative to `GITHUB_WORKSPACE`. Set exactly one of `prompt` and `prompt_file`. |
+| `model` | The model for this run, for example `openai-compatible/byok` or `anthropic/claude-opus`. It overrides the repository setting. |
+| `effort` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, `max`, or a position on `[0,1]`. |
+| `timeout` | The maximum run duration, for example `45m`. The default is `1h`. |
+| `push` | Git push permission: `disabled`, `restricted` for feature branches only, or `enabled`. The default is `enabled`. |
+| `shell` | Shell permission: `disabled`, `restricted`, or `enabled`. It can only make the repository's console setting stricter. |
+| `output_schema` | A JSON Schema (draft-07). With it, the `result` output is required and validated. |
+| `debug` | `enabled` raises this run's logging. |
+| `cwd` | The working directory of the agent. The default is `GITHUB_WORKSPACE`. |
+| `progress_comments` | `disabled` stops the live task-list updates of the progress comment. |
+| `status_checks` | Deprecated. |
+| `token` | A GitHub-provided token with job-scoped permissions. Leave it unset unless you know what you are doing. |
 
-## Or bring your own model
-
-Pullfrog works with any LLM provider: Anthropic, OpenAI, Google, xAI, Mistral, DeepSeek, OpenRouter, and more. Switch models with a config change. Two more ways to pay for tokens:
-
-- **Your own API key** — stored in Pullfrog's encrypted secret store or in GitHub Actions secrets, your choice.
-- **Router** — Pullfrog's built-in model access, billed at raw provider cost with no markup.
-
-## Batteries included
-
-- 🛠️ **MCP tools for GitHub** — a purpose-built MCP server for git and GitHub operations: creating PRs, leaving reviews and comments, reading CI logs, managing issues. Every operation goes through Pullfrog's permission layer.
-- 🛡️ **Secure shell access** — shell commands run in an isolated subprocess without access to sensitive environment variables.
-- 🌐 **Headless browser** — for end-to-end tests, screenshots, and UI iteration, with screenshot uploads out of the box.
-- 🔑 **Short-lived credentials** — all GitHub operations use an installation token that is auto-revoked when the run completes. Keys are auto-masked in logs, and only the minimum necessary environment variables pass through to the agent.
-- 🪝 **Hooks** — setup, post-checkout, pre-push, and stop scripts that run inside the agent's permission boundary. A stop script that exits non-zero resumes the agent with the failure as context, so it fixes its own broken push instead of opening a red PR.
-- 🔐 **GitHub-native permissions** — GitHub remains the single source of truth for access control. Users only see repos they already have access to; org settings require an org owner.
-
-## Pricing
-
-Pullfrog is free for developers on personal GitHub accounts and free for open-source repos. Pro is $30/month for the whole organization with no per-run or per-seat billing — required for an org's private repos, optional everywhere else. Pullfrog also covers model cost for impactful open-source projects — [apply here](https://pullfrog.com/for-oss).
-
-## Standalone usage
-
-The same `pullfrog/pullfrog@v0` action that powers the automations above also works as a step in your own workflows — an agent as one stage of a larger pipeline. The action takes a `prompt` and the provider key of your choice; the only permission it needs is `id-token: write`, which lets it mint its own short-lived GitHub token.
-
-```yaml
-# .github/workflows/agent.yml — run any prompt on demand
-name: Agent
-on:
-  workflow_dispatch:
-    inputs:
-      prompt:
-        description: What should the agent do?
-        required: true
-
-jobs:
-  agent:
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pullfrog/pullfrog@v0
-        with:
-          prompt: ${{ inputs.prompt }}
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-```
-
-The action also exposes a `result` output that subsequent steps can consume. See [CI integration](https://pullfrog.com/docs/custom-workflows) for the full guide.
-
-<details>
-<summary><strong>Example: auto-generate release notes on new tags</strong></summary>
-
-```yaml
-name: Release
-on:
-  push:
-    tags: ['v*']
-
-permissions:
-  id-token: write
-  contents: write
-
-jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Generate release notes
-        id: notes
-        uses: pullfrog/pullfrog@v0
-        with:
-          prompt: |
-            Generate release notes for ${{ github.ref_name }}.
-            Compare commits between this tag and the previous tag.
-            Format as markdown: summary paragraph, then ### Features, ### Fixes, ### Breaking Changes sections.
-            Omit empty sections. Be concise.
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-
-      # write to file to avoid shell escaping issues with special characters
-      - name: Create GitHub release
-        run: |
-          notesfile="$RUNNER_TEMP/release-notes-$GITHUB_RUN_ID.md"
-          printf '%s' "$NOTES" > "$notesfile"
-          gh release create ${{ github.ref_name }} --title "${{ github.ref_name }}" --notes-file "$notesfile"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ steps.notes.outputs.result }}
-```
-
-</details>
-
-<details>
-<summary><strong>Example: prompt from a file</strong></summary>
-
-For longer prompts you want to version and reuse, commit the prompt text to the repo and pass its path with `prompt_file` instead of inlining it. The path is resolved relative to `GITHUB_WORKSPACE`, and it is mutually exclusive with `prompt` — set exactly one.
-
-```yaml
-# .github/workflows/triage.yml
-- uses: actions/checkout@v6
-- uses: pullfrog/pullfrog@v0
-  with:
-    prompt_file: .github/pullfrog/triage.md
-  env:
-    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-```
-
-</details>
-
-<details>
-<summary><strong>Structured output</strong></summary>
-
-Pass a JSON Schema via the `output_schema` input to make the agent's output required and validated — the bridge between an agent's reasoning and the hard steps that follow it. See [capturing agent output](https://pullfrog.com/docs/custom-workflows#capturing-agent-output) for the details and a worked example.
-
-</details>
+The `result` output holds the agent's answer when the prompt asks for one. It is always set when `output_schema` is set.
 
 ## Environment variables
 

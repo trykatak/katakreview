@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { isBuiltin } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { agents } from "../agents/index.ts";
+import packageJson from "../package.json" with { type: "json" };
 import type { WorkflowPermissions } from "../external.ts";
 import { AZURE_PROVIDER, OPENAI_COMPATIBLE_PROVIDER, providers } from "../models.ts";
 
@@ -31,9 +33,48 @@ type Workflow = {
   jobs: Record<string, WorkflowJob>;
 };
 
+type ReleaseStep = {
+  name?: string;
+  id?: string;
+  if?: string;
+  run?: string;
+  env?: Record<string, string>;
+};
+
 const actionWorkflow = parse(
   readFileSync(join(actionDir, ".github/workflows/test.katak.yml"), "utf-8")
 ) as Workflow;
+const releaseSteps = (
+  parse(readFileSync(join(actionDir, ".github/workflows/release.katak.yml"), "utf-8")) as Workflow
+).jobs.release.steps as ReleaseStep[];
+const TAG_STEP = "Release only the v<package.json version> tag";
+const RELEASE_STEP = "Create GitHub release";
+
+function runReleaseStep(name: string, tag: string): { code: number; output: string; writes: string } {
+  const step = releaseSteps.find((candidate) => candidate.name === name);
+  if (!step?.run) throw new Error(`release.katak.yml has no run step named "${name}"`);
+  const dir = mkdtempSync(join(tmpdir(), "release-step-"));
+  const outputFile = join(dir, "github-output");
+  const writes = () => (existsSync(outputFile) ? readFileSync(outputFile, "utf-8") : "");
+  try {
+    const output = execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      cwd: actionDir,
+      env: { ...process.env, ...step.env, TAG: tag, GITHUB_OUTPUT: outputFile },
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { code: 0, output, writes: writes() };
+  } catch (error) {
+    const failure = error as { status?: number; stdout?: string; stderr?: string };
+    return {
+      code: failure.status ?? 1,
+      output: `${failure.stdout ?? ""}${failure.stderr ?? ""}`,
+      writes: writes(),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function getTestNamesFromDir(dir: string): string[] {
   const dirPath = join(__dirname, dir);
@@ -136,6 +177,40 @@ describe("ci workflow consistency", () => {
   });
 });
 
+describe("release workflow", () => {
+  const version = `v${packageJson.version}`;
+
+  it("creates the release only when the tag step sets release=true, and only after it", () => {
+    const tagStep = releaseSteps.find((step) => step.name === TAG_STEP);
+    expect(tagStep?.id).toBeTruthy();
+    const create = releaseSteps.findIndex((step) => step.name === RELEASE_STEP);
+    expect(create).toBeGreaterThan(releaseSteps.indexOf(tagStep!));
+    expect(releaseSteps[create]?.if).toBe(`steps.${tagStep?.id}.outputs.release == 'true'`);
+  });
+
+  it("releases v<package.json version>", () => {
+    expect(runReleaseStep(TAG_STEP, version)).toMatchObject({ code: 0, writes: "release=true\n" });
+  });
+
+  it("skips a moving tag with a notice and no release", () => {
+    for (const tag of ["v0", "v1", "v1.1"]) {
+      const skipped = runReleaseStep(TAG_STEP, tag);
+      expect(skipped.code, tag).toBe(0);
+      expect(skipped.output, tag).toContain("::notice::");
+      expect(skipped.writes, tag).toBe("release=false\n");
+    }
+  });
+
+  it("fails every other tag before any release", () => {
+    for (const tag of ["v9.9.9", `${version}.1`, "1.1.0", "v-next", "v1.x"]) {
+      const refused = runReleaseStep(TAG_STEP, tag);
+      expect(refused.code, tag).toBeGreaterThan(0);
+      expect(refused.output, tag).toContain("::error::");
+      expect(refused.writes, tag).toBe("");
+    }
+  });
+});
+
 const BRAND_LINK = /[\w./%:#-]*(?:pullfrog\.com|discord\.gg|x\.com\/pullfrog)[\w./%#-]*/g;
 const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
   "utils/leapingComment.ts": {
@@ -146,7 +221,6 @@ const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
   },
 };
 
-/** every tracked file outside test/ and *.md with its text, which is what a release ships */
 function trackedSources(): [file: string, text: string][] {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", ".", ":(exclude)test", ":(exclude)*.md"], {
     cwd: actionDir,
@@ -184,7 +258,6 @@ describe("brand lint", () => {
   });
 });
 
-// the action sets these under KATAK_* at run time, after the start-up shim ran, so a PULLFROG_ read of one is always unset
 const SELF_ASSIGNED = [
   "TEMP_DIR",
   "DATA_DIR",

@@ -13,8 +13,6 @@ export const KATAK_DIVIDER = "<!-- KATAK_DIVIDER_DO_NOT_REMOVE_PLZ -->";
 /** on a review GitHub took as a comment because it refused the verdict (`isAwaitingApproval`). */
 export const VERDICT_REFUSED_MARKER = "<!-- PULLFROG_VERDICT_REFUSED -->";
 
-// SELFHOST (katakpull): no upstream logo/branding — plain text attribution only.
-
 /**
  * A run whose configured model was swapped for one Pullfrog could fund. `trial`
  * carries the account's remaining trial credits, as run-context counted them
@@ -45,14 +43,10 @@ export interface BuildPullfrogFooterParams {
   /** model slug from payload (e.g., "anthropic/claude-opus"). shown in footer as the model it runs: "Using `claude-opus-5-5`" */
   model?: string | undefined;
   /**
-   * When a Router account had a model (or the intelligent tier) selected that
-   * the server clamped to the efficient default — custom picks are card-gated
-   * wholesale. `from` is the configured slug (e.g. "anthropic/claude-opus");
-   * `reason` names the binding constraint — "card" (no card on file) renders
-   * `Using <kimi-k2> (<Claude Opus> needs a card on file)`, "noRouterPath"
-   * (no openRouterResolve yet and no stored provider key) renders a
-   * provider-key nudge — so the downgrade is visible rather than silently
-   * presenting Kimi as the pick.
+   * The server swapped the run's configured model for a default. `from` is the configured slug
+   * (e.g. "anthropic/claude-opus"). The label names the swap so it is never presented as the
+   * pick: `trial` renders `Using <model> (free trial credits)`, any other reason renders
+   * `Using <model> (<configured> needs a provider key)`, and an OSS run gets its own copy.
    */
   clamped?: ModelClamp | undefined;
   /**
@@ -172,7 +166,6 @@ function buildTrialDisclosure(params: {
 
 /**
  * build a run footer with configurable parts
- * SELFHOST (katakpull): no frog logo, no X link — plain text attribution only
  * order: action links (customParts) > workflow run > model > attribution > reference links
  */
 export function buildPullfrogFooter(params: BuildPullfrogFooterParams): string {
