@@ -162,10 +162,7 @@ export async function finalizeSuccessRun(input: {
     log.debug(`job summary write failed: ${error}`);
   }
 
-  // SELFHOST: report token usage/cost back to the dispatcher's analytics.
-  // best-effort — a failed report must never fail the run. authenticated by
-  // the dispatcher-issued run token stashed during payload parse.
-  void reportUsage(input.toolState).catch(() => {});
+  await reportUsage(input.toolState);
 
   if (input.toolState.output) {
     core.setOutput("result", input.toolState.output);
@@ -251,4 +248,6 @@ export async function writeRunErrorOutputs(input: {
   } catch (error) {
     log.warning(`error comment failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+
+  await reportUsage(input.toolState);
 }
