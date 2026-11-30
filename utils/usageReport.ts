@@ -12,7 +12,7 @@ export type UsageReportOutcome =
     }
   | { kind: "rejected"; status: number; error: string }
   | { kind: "failed"; reason: string }
-  | { kind: "skipped"; reason: "no run token" | "no usage recorded" };
+  | { kind: "skipped"; reason: "not a dispatched run" | "no usage recorded" };
 
 function finish<T extends UsageReportOutcome>(outcome: T, message: string): T {
   log.info(message);
@@ -46,7 +46,10 @@ export async function reportUsage(toolState: {
   const runToken = getLastRunToken();
   const repo = process.env.GITHUB_REPOSITORY;
   if (!runToken || !repo) {
-    return finish({ kind: "skipped", reason: "no run token" }, "» usage report skipped (no run token)");
+    return finish(
+      { kind: "skipped", reason: "not a dispatched run" },
+      "» usage report skipped (not a dispatched run)"
+    );
   }
 
   const total = toolState.usageEntries.reduce(

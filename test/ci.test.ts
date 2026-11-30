@@ -220,8 +220,8 @@ const BRAND_PATTERNS = [
   /katakpull/gi,
   /npx pullfrog|npm (?:i|install) pullfrog|pullfrog@latest/g,
 ];
-type BrandAllowance = { count: number; followUp: "F2" | "legacy" };
-const ACCEPTED_BRAND_LINKS: Record<string, Record<string, BrandAllowance>> = {
+type BrandAllowance = { count: number; followUp: "F2" | "legacy" | "wire" };
+const ACCEPTED_BRAND_LITERALS: Record<string, Record<string, BrandAllowance>> = {
   "utils/leapingComment.ts": {
     "https://uploads.pullfrog.com/Progress%20Indicator.gif": { count: 1, followUp: "legacy" },
   },
@@ -252,7 +252,7 @@ const ACCEPTED_BRAND_LINKS: Record<string, Record<string, BrandAllowance>> = {
       followUp: "F2",
     },
     "Pullfrog couldn't match this repository to its account.": { count: 1, followUp: "F2" },
-    "X-Pullfrog-Funding-Source": { count: 2, followUp: "legacy" },
+    "X-Pullfrog-Funding-Source": { count: 2, followUp: "wire" },
     "pick a model in your Pullfrog repo settings for stronger reviews.": {
       count: 1,
       followUp: "F2",
@@ -280,7 +280,7 @@ const ACCEPTED_BRAND_LINKS: Record<string, Record<string, BrandAllowance>> = {
     },
   },
   "utils/runContext.ts": {
-    "X-Pullfrog-Credential-Pools": { count: 1, followUp: "legacy" },
+    "X-Pullfrog-Credential-Pools": { count: 1, followUp: "wire" },
   },
   "configuration.ts": {
     "provider credentials or Pullfrog Router": { count: 1, followUp: "F2" },
@@ -356,13 +356,13 @@ describe("brand lint", () => {
     const offenders: { file: string; literal: string; count: number }[] = [];
     for (const [file, literals] of Object.entries(found)) {
       for (const [literal, count] of Object.entries(literals)) {
-        const accepted = ACCEPTED_BRAND_LINKS[file]?.[literal];
+        const accepted = ACCEPTED_BRAND_LITERALS[file]?.[literal];
         if (count > (accepted?.count ?? 0)) offenders.push({ file, literal, count });
       }
     }
     const offenderFiles = new Set(offenders.map(({ file }) => file)).size;
     const rows = offenders.map(({ file, literal, count }) => {
-      const accepted = ACCEPTED_BRAND_LINKS[file]?.[literal];
+      const accepted = ACCEPTED_BRAND_LITERALS[file]?.[literal];
       const followUp = accepted ? ` (${accepted.followUp})` : "";
       return `${file}: ${JSON.stringify(literal)} ×${count} (accepted ${accepted?.count ?? 0})${followUp}`;
     });

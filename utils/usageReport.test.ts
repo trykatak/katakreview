@@ -34,7 +34,9 @@ function response(status: number, body?: unknown): Response {
 function expectOneInfoLine(message: string): void {
   expect(info).toHaveBeenCalledTimes(1);
   expect(info).toHaveBeenCalledWith(message);
-  expect(debug.mock.calls.filter(([message]) => String(message).includes("usage report"))).toEqual([]);
+  expect(
+    debug.mock.calls.filter(([loggedMessage]) => String(loggedMessage).includes("usage report"))
+  ).toEqual([]);
 }
 
 beforeEach(() => {
@@ -56,13 +58,13 @@ afterAll(() => {
 });
 
 describe("reportUsage", () => {
-  it("reports a skip when no run token is available", async () => {
+  it("reports a skip outside a dispatched run", async () => {
     setLastRunToken("");
     await expect(reportUsage({ usageEntries: entries })).resolves.toEqual({
       kind: "skipped",
-      reason: "no run token",
+      reason: "not a dispatched run",
     });
-    expectOneInfoLine("» usage report skipped (no run token)");
+    expectOneInfoLine("» usage report skipped (not a dispatched run)");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

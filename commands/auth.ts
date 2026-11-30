@@ -280,7 +280,7 @@ async function runProvider(params: ProviderCliParams): Promise<void> {
   }
   if (args._.length) throw new Error("unexpected auth argument");
 
-  p.intro(pc.bgGreen(pc.black(` katak auth ${params.provider.id} `)));
+  p.intro(pc.bgGreen(pc.black(` pullfrog auth ${params.provider.id} `)));
   const spin = p.spinner();
   setActiveSpin(spin);
   try {

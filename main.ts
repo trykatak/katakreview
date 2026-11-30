@@ -1147,12 +1147,6 @@ export async function main(): Promise<MainResult> {
       );
     }
 
-    // success-path cleanup: postReview → persistSummary → persistLearnings →
-    // failure-error-report → stranded-comment cleanup → job summary → output
-    // marker. each step is best-effort; see `finalizeSuccessRun` for ordering
-    // rationale (notably: progress-comment deletion lives in
-    // create_pull_request_review for review-mode runs, so deletion here
-    // covers the non-review success paths).
     await finalizeSuccessRun({ toolContext, toolState, result, repo: runContext.repo });
 
     const outcome = await handleAgentResult({
@@ -1192,8 +1186,6 @@ export async function main(): Promise<MainResult> {
     // a partial edit before the crash is still worth keeping.
     if (toolContext) {
       await persistRunArtifacts(toolContext);
-      // failed/timed-out run → post `pullfrog` = failure (and `pullfrog-approval`
-      // if a verdict landed before the crash). own best-effort guard internally.
       await reportStatusChecks(toolContext, { runSucceeded: false });
     }
 

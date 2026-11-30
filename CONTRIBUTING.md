@@ -2,11 +2,11 @@
 
 Thanks for your interest in contributing!
 
-This repository (`trykatak/katakreview`) is the public GitHub Action for katak. It is a read-only mirror of the action's directory in katak's private monorepo. Every sync overwrites this repository, so pull requests from outside trykatak are not accepted at this time.
+This repository (`trykatak/katakreview`) is a fork of `pullfrog/pullfrog` that carries katak's self-host patches. The maintainers merge upstream changes periodically. Pull requests from outside trykatak are not accepted at this time.
 
 ## Reporting a bug or requesting a feature
 
-Use the [issue templates on this repository](https://github.com/trykatak/katakreview/issues/new/choose). For a bug, link the failing workflow run if you can. Describe a proposed fix in the issue or link the branch on your fork. A maintainer can port it into the monorepo for the next sync.
+Use the [issue templates on this repository](https://github.com/trykatak/katakreview/issues/new/choose). For a bug, link the failing workflow run if you can. Describe a proposed fix in the issue or link the branch on your fork. A maintainer can apply the change directly.
 
 ## Running the action locally
 

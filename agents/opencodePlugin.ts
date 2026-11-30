@@ -200,7 +200,7 @@ const SUBAGENT_DENIED_TOOLS = new Set(${JSON.stringify(ctx.subagentDeniedTools)}
 // against the canonical bare names in SUBAGENT_DENIED_TOOLS. native tools
 // (read, write, bash, task, etc.) lack the prefix and never match the deny
 // list anyway.
-function stripkatakPrefix(toolName: string): string {
+function stripPullfrogPrefix(toolName: string): string {
   if (toolName.startsWith("pullfrog_")) return toolName.slice("pullfrog_".length);
   return toolName;
 }
@@ -237,7 +237,7 @@ export default async function pullfrogSubagentGatePlugin() {
       if (!sessionID || !tool) return;
       if (orchestratorSessionID === undefined) orchestratorSessionID = sessionID;
       if (sessionID === orchestratorSessionID) return;
-      const bare = stripkatakPrefix(tool);
+      const bare = stripPullfrogPrefix(tool);
       if (!SUBAGENT_DENIED_TOOLS.has(bare)) return;
       throw new Error("subagent attempted to call denied tool '" + bare + "'. " + ${JSON.stringify(SUBAGENT_DENIAL)});
     },
