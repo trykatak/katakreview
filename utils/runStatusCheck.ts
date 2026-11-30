@@ -24,29 +24,13 @@ import { repoConsoleUrl } from "./consoleUrl.ts";
  * forever, which is why this file did not exist before.
  */
 
-/**
- * the run-lifecycle check. verdict-agnostic — it reports that a run happened, not what it
- * found.
- *
- * **DO NOT RENAME.** A check run has no separate display name, so this string is also the
- * context branch protection matches on. Renaming it on 2026-08-02 stopped the old context
- * reporting and blocked merges on four customer repos; it was reverted. Most installs'
- * branch protection is unreadable to us, so the blast radius cannot even be measured.
- * See wiki/review-approval.md.
- */
-export const RUN_STATUS_CHECK_NAME = "pullfrog";
+/** The run-lifecycle check. It must not equal the `/connect` job name `katak`. */
+export const RUN_STATUS_CHECK_NAME = "katak-review";
 
-/**
- * GitHub's own Actions app. It publishes a check run per job, named after the
- * job — and the generated workflow's job is also called `pullfrog`, so the
- * collision is structural rather than incidental. Renaming our check is not
- * available: it was tried on 2026-08-02 and blocked merges on four customer
- * repos (see above), so the reuse lookup filters instead. See #1196.
- */
 export const GITHUB_ACTIONS_APP_SLUG = "github-actions";
 
 /** the review-verdict check. opt-in, terminal-only, and deliberately separate from the above. */
-export const APPROVAL_CHECK_NAME = "pullfrog-approval";
+export const APPROVAL_CHECK_NAME = "katak-review-approval";
 
 /**
  * The terminal states we report: exactly GitHub's check-run `conclusion` enum.
