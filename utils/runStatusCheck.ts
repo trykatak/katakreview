@@ -1,3 +1,5 @@
+import { repoConsoleUrl } from "./consoleUrl.ts";
+
 /**
  * Single source of truth for the `pullfrog` commit-status check-run — the row a PR's
  * checks list shows while a run is in flight and after it ends.
@@ -140,16 +142,10 @@ const IN_PROGRESS_OUTPUT = {
   summary: "katakpull is working on this pull request. This check updates when the run finishes.",
 };
 
-/**
- * Repo console deep-link, anchored at the Review PRs card that holds the toggle. Origin is
- * hardcoded to match `billingErrors.ts`, the established pattern for console links from the
- * action. Appended last to every non-success summary so a user whose merge is blocked by a
- * check they never asked for can reach the off switch — but a one-off failure must not read
- * as "the remedy is to turn this off", so the link names the exact toggle and never leads.
- */
+/** Appended to every non-success summary so the user can reach the repo's console page. */
 function disableCheckLine(owner: string, repo: string): string {
-  const url = `https://katak.vayazka.com/healthz`; // SELFHOST: no hosted console — point at the dispatcher
-  return `\n\nThis check reports run status only and gates nothing unless you required it in branch protection. [Turn off the run status check →](${url})`;
+  const url = repoConsoleUrl({ owner, name: repo });
+  return `\n\nThis check reports run status only and gates nothing unless you required it in branch protection. To turn it off, set \`status_checks: disabled\` on the action in your workflow. [Open this repository in katak →](${url})`;
 }
 
 /**
