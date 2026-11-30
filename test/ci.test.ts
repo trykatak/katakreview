@@ -7,10 +7,12 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import ts from "typescript";
 import { agents } from "../agents/index.ts";
 import packageJson from "../package.json" with { type: "json" };
 import type { WorkflowPermissions } from "../external.ts";
 import { AZURE_PROVIDER, OPENAI_COMPATIBLE_PROVIDER, providers } from "../models.ts";
+import { RUN_STATUS_CHECK_NAME } from "../utils/runStatusCheck.ts";
 
 // upstream pulled a second workflow from the parent monorepo (pullfrog/app)
 // and asserted parity with this one. katakreview is a standalone repo — there
@@ -211,23 +213,96 @@ describe("release workflow", () => {
   });
 });
 
-const BRAND_LINK = /[\w./%:#-]*(?:pullfrog\.com|discord\.gg|x\.com\/pullfrog)[\w./%#-]*/g;
-const ACCEPTED_BRAND_LINKS: Record<string, Record<string, number>> = {
+const BRAND_PATTERNS = [
+  /[\w./%:#-]*(?:pullfrog\.com|discord\.gg|x\.com\/pullfrog)[\w./%#-]*/g,
+  /\bPullfrog\b/g,
+  /vayazka\.com/gi,
+  /katakpull/gi,
+  /npx pullfrog|npm (?:i|install) pullfrog|pullfrog@latest/g,
+];
+type BrandAllowance = { count: number; followUp: "F2" | "legacy" };
+const ACCEPTED_BRAND_LINKS: Record<string, Record<string, BrandAllowance>> = {
   "utils/leapingComment.ts": {
-    "https://uploads.pullfrog.com/Progress%20Indicator.gif": 1,
+    "https://uploads.pullfrog.com/Progress%20Indicator.gif": { count: 1, followUp: "legacy" },
   },
-  "utils/todoTracking.test.ts": {
-    "https://uploads.pullfrog.com/Progress%20Indicator.gif": 1,
+  "utils/billingErrors.ts": {
+    "**Pullfrog's free trial for ": { count: 1, followUp: "F2" },
+    "Pullfrog keeps running on private repos through ": { count: 1, followUp: "F2" },
+    "**Pullfrog is ": { count: 1, followUp: "F2" },
+    "Your Pullfrog Router balance is empty.": { count: 1, followUp: "F2" },
+    "Your Pullfrog Router balance is used up.": { count: 1, followUp: "F2" },
+    "Your Pullfrog Router balance ran out partway through this run.": { count: 1, followUp: "F2" },
+    "Your Pullfrog Router balance is empty, and the monthly spend limit blocks the next auto-reload.": {
+      count: 1,
+      followUp: "F2",
+    },
+    "Pullfrog can't complete a 3D Secure check from inside a workflow. Add credit once by hand, and later runs draw on that balance without another check.": {
+      count: 1,
+      followUp: "F2",
+    },
+    "Update your payment method, and Pullfrog will retry on the next run.": {
+      count: 1,
+      followUp: "F2",
+    },
+    "Your Pullfrog balance is empty.": { count: 1, followUp: "F2" },
+  },
+  "utils/proxy.ts": {
+    "Pullfrog's billing service is temporarily unavailable, so this run didn't start.": {
+      count: 1,
+      followUp: "F2",
+    },
+    "Pullfrog couldn't match this repository to its account.": { count: 1, followUp: "F2" },
+    "X-Pullfrog-Funding-Source": { count: 2, followUp: "legacy" },
+    "pick a model in your Pullfrog repo settings for stronger reviews.": {
+      count: 1,
+      followUp: "F2",
+    },
+    " overridden — it is not one of the models Pullfrog for OSS ": { count: 1, followUp: "F2" },
+    "; pick a funded model in your Pullfrog ": { count: 1, followUp: "F2" },
+    "); add a card in your Pullfrog org billing settings.": { count: 1, followUp: "F2" },
+    "); add its provider key in your Pullfrog settings to run it.": { count: 1, followUp: "F2" },
+  },
+  "utils/modelAccess.ts": {
+    "This repo runs on Pullfrog's OSS subsidy, which funds a set of pre-approved models: ": {
+      count: 1,
+      followUp: "F2",
+    },
+    "Pullfrog Router can't serve this model. Pick a Router-supported model, or connect your own provider to run it directly.": {
+      count: 1,
+      followUp: "F2",
+    },
+  },
+  "utils/apiKeys.ts": {
+    "Your katakpull Router balance is empty": { count: 1, followUp: "F2" },
+    " of trial usage credits have been used up, so you'll need to connect a provider to continue using katakpull.": {
+      count: 1,
+      followUp: "F2",
+    },
+  },
+  "utils/runContext.ts": {
+    "X-Pullfrog-Credential-Pools": { count: 1, followUp: "legacy" },
+  },
+  "configuration.ts": {
+    "provider credentials or Pullfrog Router": { count: 1, followUp: "F2" },
   },
 };
 
 function trackedSources(): [file: string, text: string][] {
-  const tracked = execFileSync("git", ["ls-files", "-z", "--", ".", ":(exclude)test", ":(exclude)*.md"], {
+  const tracked = execFileSync("git", ["ls-files", "-z"], {
     cwd: actionDir,
     encoding: "utf-8",
   });
   const sources: [string, string][] = [];
   for (const file of tracked.split("\0").filter(Boolean)) {
+    if (
+      file.startsWith("test/") ||
+      file.endsWith(".test.ts") ||
+      file.startsWith("mcp/__fixtures__/") ||
+      file.endsWith(".snap") ||
+      file === "pnpm-lock.yaml"
+    ) {
+      continue;
+    }
     let text: string;
     try {
       text = readFileSync(join(actionDir, file), "utf-8");
@@ -239,22 +314,78 @@ function trackedSources(): [file: string, text: string][] {
   return sources;
 }
 
+function typeScriptStringLiterals(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const literals: string[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isImportDeclaration(node)) return;
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      literals.push(node.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return literals;
+}
+
+function lintedLiterals(file: string, text: string): string[] {
+  return file.endsWith(".ts") ? typeScriptStringLiterals(file, text) : text.split(/\r?\n/);
+}
+
 describe("brand lint", () => {
-  it("no pullfrog.com / discord.gg / x.com/pullfrog link outside test/ and *.md beyond the accepted ones", () => {
+  it("has no stale brand wording beyond the accepted literals", () => {
     const found: Record<string, Record<string, number>> = {};
+    let hitCount = 0;
     for (const [file, text] of trackedSources()) {
-      for (const match of text.matchAll(BRAND_LINK)) {
-        (found[file] ??= {})[match[0]] = (found[file]?.[match[0]] ?? 0) + 1;
+      if (file === "LICENSE") continue;
+      for (const literal of lintedLiterals(file, text)) {
+        for (const pattern of BRAND_PATTERNS) {
+          for (const _match of literal.matchAll(pattern)) {
+            (found[file] ??= {})[literal] = (found[file]?.[literal] ?? 0) + 1;
+            hitCount += 1;
+          }
+        }
       }
     }
+    const offenders: { file: string; literal: string; count: number }[] = [];
+    for (const [file, literals] of Object.entries(found)) {
+      for (const [literal, count] of Object.entries(literals)) {
+        const accepted = ACCEPTED_BRAND_LINKS[file]?.[literal];
+        if (count > (accepted?.count ?? 0)) offenders.push({ file, literal, count });
+      }
+    }
+    const offenderFiles = new Set(offenders.map(({ file }) => file)).size;
+    const rows = offenders.map(({ file, literal, count }) => {
+      const accepted = ACCEPTED_BRAND_LINKS[file]?.[literal];
+      const followUp = accepted ? ` (${accepted.followUp})` : "";
+      return `${file}: ${JSON.stringify(literal)} ×${count} (accepted ${accepted?.count ?? 0})${followUp}`;
+    });
+    expect(
+      rows,
+      `${offenders.length} offending hits in ${offenderFiles} files; ${hitCount} total hits before allow-listing`
+    ).toEqual([]);
+  });
+
+  it("keeps katak console hosts in their three URL helpers", () => {
+    const allowed = new Set(["utils/consoleUrl.ts", "utils/apiUrl.ts", "commands/_shared.ts"]);
     const offenders: string[] = [];
-    for (const [file, urls] of Object.entries(found)) {
-      for (const [url, count] of Object.entries(urls)) {
-        const accepted = ACCEPTED_BRAND_LINKS[file]?.[url] ?? 0;
-        if (count > accepted) offenders.push(`${file}: ${url} ×${count} (accepted ${accepted})`);
+    for (const [file, text] of trackedSources()) {
+      if (allowed.has(file) || !file.endsWith(".ts")) continue;
+      for (const literal of typeScriptStringLiterals(file, text)) {
+        if (/https:\/\/(api\.)?katak\.review/.test(literal)) offenders.push(file);
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("keeps the run status check distinct from the /connect job name", () => {
+    expect(RUN_STATUS_CHECK_NAME).not.toBe("katak");
   });
 });
 
