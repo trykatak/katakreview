@@ -43,7 +43,7 @@ import {
 } from "./shared.ts";
 
 const LENS_OVER_BUDGET_REFUSAL =
-  "Pullfrog's time budget for this review specialist is spent, so it may call no more tools. Stop now and report the findings you have, and tell the orchestrator Pullfrog stopped you for time: it is not a transient failure, so you must not be dispatched again.";
+  "katak's time budget for this review specialist is spent, so it may call no more tools. Stop now and report the findings you have, and tell the orchestrator katak stopped you for time: it is not a transient failure, so you must not be dispatched again.";
 const RESERVE_TOOL_REFUSAL =
   "the run is within 5 minutes of its time limit, so subagents may call no more tools. Stop now and report the findings you have.";
 

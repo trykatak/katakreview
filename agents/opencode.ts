@@ -547,7 +547,7 @@ function enforceLensBudgets(ctx: AgentRunContext, session: OpencodeSession): voi
         if (!overBudget) return;
         noteOrchestrator(
           session,
-          `Pullfrog stopped subagent ${dispatch.label} for exceeding its time budget. This is not a transient failure, so do not dispatch it again: continue with the findings you have.`
+          `katak stopped subagent ${dispatch.label} for exceeding its time budget. This is not a transient failure, so do not dispatch it again: continue with the findings you have.`
         );
       },
       (err) => log.debug(`» could not interrupt subagent ${dispatch.label}: ${String(err)}`)
@@ -731,7 +731,7 @@ export const opencode = agent({
     syncOpenCodeCredentials({ cliPath, env });
 
     log.debug(
-      `» starting Pullfrog (OpenCode V${opencodeGeneration()}, in-process SDK): ${cliPath}`
+      `» starting katak (OpenCode V${opencodeGeneration()}, in-process SDK): ${cliPath}`
     );
     log.debug(`» working directory: ${repoDir}`);
 
@@ -778,7 +778,7 @@ export const opencode = agent({
         const server = await bootOpencodeServer({ cliPath, env, cwd: repoDir });
         try {
           const diagnostic: AgentDiagnostic = {
-            label: "Pullfrog",
+            label: "katak",
             recentStderr: server.recentStderr,
             lastProviderError: undefined,
             idleSec: undefined,
@@ -942,7 +942,7 @@ async function runTurns(ctx: AgentRunContext, session: OpencodeSession): Promise
     // too weak for that: `read`/`grep` are orchestrator calls too, so a
     // salvage that re-read one file and then apologised would have passed.
     if (state.mcpToolCalls === mcpCallsBefore) {
-      log.info("» salvage turn reached no Pullfrog tool — keeping the activity-timeout failure");
+      log.info("» salvage turn reached no katak tool — keeping the activity-timeout failure");
       return { ...result, usage };
     }
     return standDownIfRecovered({ ...salvaged, usage });

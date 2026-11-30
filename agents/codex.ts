@@ -460,7 +460,7 @@ function warnIfNativeEditsUnavailable(ctx: AgentRunContext): void {
     "» this run cannot change files: codex's native write tool depends on bubblewrap, which Ubuntu " +
       "24.04 blocks (https://github.com/openai/codex/issues/29908), and the MCP shell is off, either by " +
       "this repo's `shell: disabled` or because this runner has no PID-namespace sandbox. it reads " +
-      "files through Pullfrog's `read_file` tool."
+      "files through katak's `read_file` tool."
   );
 }
 
@@ -751,12 +751,12 @@ async function runCodex(params: RunParams): Promise<CodexRunResult> {
       case "agent_message":
         if (phase === "completed" && item.text.trim()) {
           finalOutput = item.text.trim();
-          log.box(finalOutput, { title: "Pullfrog" });
+          log.box(finalOutput, { title: "katak" });
         }
         return;
       case "reasoning":
         if (phase === "completed" && item.text.trim()) {
-          log.box(item.text.trim(), { title: "Pullfrog" });
+          log.box(item.text.trim(), { title: "katak" });
         }
         return;
       case "command_execution":

@@ -168,7 +168,6 @@ export async function finalizeSuccessRun(input: {
   void reportUsage(input.toolState).catch(() => {});
 
   if (input.toolState.output) {
-    log.info(`::pullfrog-output::${Buffer.from(input.toolState.output).toString("base64")}`);
     core.setOutput("result", input.toolState.output);
   }
 

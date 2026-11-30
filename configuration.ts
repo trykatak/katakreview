@@ -54,7 +54,7 @@ export const repoConfigFields: ConfigField[] = [
     key: "enabled",
     field: "status",
     kind: "status",
-    description: "enable or disable Pullfrog on this repository; does not install a workflow",
+    description: "enable or disable katak on this repository; does not install a workflow",
   },
   ...defaults,
   {
@@ -218,7 +218,7 @@ export const repoConfigFields: ConfigField[] = [
     key: "review.own-prs",
     field: "reviewOwnPrs",
     kind: "toggle",
-    description: "review Pullfrog-authored PRs",
+    description: "review katak-authored PRs",
   },
   {
     key: "review.status-check",
@@ -269,13 +269,13 @@ export const repoConfigFields: ConfigField[] = [
     key: "address-reviews.enabled",
     field: "codingAddressReviews",
     kind: "toggle",
-    description: "address reviews on Pullfrog-authored PRs",
+    description: "address reviews on katak-authored PRs",
   },
   {
     key: "fix-ci.own-prs",
     field: "codingAutoFixCiFailuresSelf",
     kind: "toggle",
-    description: "fix CI on Pullfrog-authored PRs",
+    description: "fix CI on katak-authored PRs",
   },
   {
     key: "fix-ci.reviewed-prs",

@@ -198,7 +198,7 @@ async function saveLearnings(
   // once, rather than firing a request we already know cannot succeed (#1198).
   if (!ctx.apiToken) {
     log.warning(
-      `» ${params.label} not persisted: this run has no Pullfrog API token (run-context did not authenticate it)`
+      `» ${params.label} not persisted: this run has no katak API token (run-context did not authenticate it)`
     );
     return "not saved (no API token)";
   }

@@ -108,7 +108,7 @@ async function open(launch: OpencodeLaunch) {
   });
 
   const createStartedAt = Date.now();
-  const sessionResp = await client.session.create({ title: "Pullfrog" });
+  const sessionResp = await client.session.create({ title: "katak" });
   if (sessionResp.error || !sessionResp.data) {
     const msg = sessionResp.error
       ? formatPromptError(sessionResp.error)

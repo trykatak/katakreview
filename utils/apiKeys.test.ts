@@ -417,7 +417,8 @@ describe("formatApiKeyErrorSummary", () => {
       raw: "» Pullfrog session error: Token refresh failed: 401",
     });
     expect(msg).toContain("sign-in has expired or been revoked");
-    expect(msg).toContain("pullfrog auth");
+    expect(msg).toContain("katak console");
+    expect(msg).toContain("https://katak.review/dashboard");
     expect(msg).not.toContain("settings/secrets/actions");
     // #1072 — this shape rendered the rotate-your-repo-secret copy before
     const claudeCli = formatApiKeyErrorSummary({

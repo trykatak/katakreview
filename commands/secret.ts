@@ -26,7 +26,7 @@ export async function runCli(input: { args: string[]; prog: string; showHelp?: b
   if (input.showHelp || args["--help"] || !args._.length) {
     console.log(`usage: ${input.prog} secret <list|set|delete> [NAME...]
 
-  list                 list Pullfrog-stored secret names, never values
+  list                 list katak-stored secret names, never values
   set NAME [NAME...]    prompt for masked values; save the group together
   delete NAME          remove a secret from the selected scope
 
@@ -56,7 +56,7 @@ use auth codex, auth claude or auth grok for subscription credentials.`);
     for (const name of data.secrets) console.log(`${name}  [${target.repo ? "repo" : "org"}]`);
     for (const name of data.inherited)
       console.log(`${name}  [org${data.secrets.includes(name) ? ", overridden" : ", inherited"}]`);
-    if (!data.secrets.length && !data.inherited.length) console.log("no Pullfrog-stored secrets");
+    if (!data.secrets.length && !data.inherited.length) console.log("no katak-stored secrets");
     return;
   }
   if (!data.writable)

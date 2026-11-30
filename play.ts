@@ -47,7 +47,7 @@ if (isDirectExecution) {
 Usage: pnpm play         [--raw <input>]   (host, in-process; this entry)
        pnpm play:docker  [--raw <input>]   (local docker container that mocks GHA)
 
-Run the Pullfrog action against an inline fixture.
+Run the katak action against an inline fixture.
 
 Options:
   --raw <input>    raw string used as the prompt, or JSON object as full fixture

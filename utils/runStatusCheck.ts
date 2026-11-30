@@ -122,8 +122,8 @@ export interface RunStatusCheckOctokit {
 }
 
 const IN_PROGRESS_OUTPUT = {
-  title: "katakpull is running",
-  summary: "katakpull is working on this pull request. This check updates when the run finishes.",
+  title: "katak is running",
+  summary: "katak is working on this pull request. This check updates when the run finishes.",
 };
 
 /** Appended to every non-success summary so the user can reach the repo's console page. */
@@ -145,32 +145,32 @@ function logsLine(detailsUrl: string | undefined): string {
 
 const TERMINAL_OUTPUT: Record<RunStatusCheckConclusion, { title: string; summary: string }> = {
   success: {
-    title: "katakpull run completed",
-    summary: "The katakpull run finished successfully.",
+    title: "katak run completed",
+    summary: "The katak run finished successfully.",
   },
   failure: {
-    title: "katakpull run failed",
-    summary: "The katakpull run failed.",
+    title: "katak run failed",
+    summary: "The katak run failed.",
   },
   cancelled: {
-    title: "katakpull run cancelled",
-    summary: "The katakpull run was cancelled before it finished.",
+    title: "katak run cancelled",
+    summary: "The katak run was cancelled before it finished.",
   },
   timed_out: {
-    title: "katakpull run timed out",
-    summary: "The katakpull run exceeded its timeout.",
+    title: "katak run timed out",
+    summary: "The katak run exceeded its timeout.",
   },
   action_required: {
-    title: "katakpull run needs attention",
-    summary: "The katakpull run stopped and needs attention.",
+    title: "katak run needs attention",
+    summary: "The katak run stopped and needs attention.",
   },
   neutral: {
-    title: "katakpull run finished",
-    summary: "The katakpull run finished without a pass or fail outcome.",
+    title: "katak run finished",
+    summary: "The katak run finished without a pass or fail outcome.",
   },
   skipped: {
-    title: "katakpull run skipped",
-    summary: "This run was superseded by another Pullfrog run.",
+    title: "katak run skipped",
+    summary: "This run was superseded by another katak run.",
   },
 };
 
@@ -192,7 +192,7 @@ function terminalOutput(params: {
   // rendered markdown in the check's detail panel. (Check-run `actions` are NOT links:
   // they are buttons that fire `check_run.requested_action`, so they cannot navigate.)
   const review = params.reviewUrl
-    ? `\n\n[View the review Pullfrog posted →](${params.reviewUrl})`
+    ? `\n\n[View the review katak posted →](${params.reviewUrl})`
     : "";
   if (params.conclusion === "success") {
     const note = params.note ? `\n\n${params.note}` : "";

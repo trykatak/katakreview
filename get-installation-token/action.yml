@@ -1,6 +1,6 @@
 name: "Get Installation Token"
 description: "Get a GitHub App installation token for the current repository"
-author: "Pullfrog"
+author: "trykatak"
 
 inputs:
   repos:

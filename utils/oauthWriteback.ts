@@ -130,7 +130,7 @@ async function writeBackEntry(apiToken: string, entry: OAuthWriteback): Promise<
       core.warning(`oauth post-hook: writeback returned ${response.status}: ${body}`);
       return;
     }
-    core.info(`oauth post-hook: refreshed ${entry.secretName} persisted to Pullfrog`);
+    core.info(`oauth post-hook: refreshed ${entry.secretName} persisted to katak`);
   } catch (err) {
     core.warning(`oauth post-hook: writeback failed — ${err}`);
   }

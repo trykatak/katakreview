@@ -88,7 +88,7 @@ export async function resolveRunContextData(
   // that ambiguity is what let 0.1.54 ship after main had already failed twice.
   const actionRef = process.env.GITHUB_ACTION_REF;
   log.info(
-    `» running Pullfrog v${packageJson.version}${actionRef ? ` (ref: ${actionRef})` : ""}...`
+    `» running katak v${packageJson.version}${actionRef ? ` (ref: ${actionRef})` : ""}...`
   );
 
   const repoContext = parseRepoContext();

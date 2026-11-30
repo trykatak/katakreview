@@ -40,6 +40,7 @@ import * as p from "@clack/prompts";
 import arg from "arg";
 import pc from "picocolors";
 import { signInToClaude } from "../utils/claudeOAuth.ts";
+import { connectPageUrl } from "../utils/consoleUrl.ts";
 import { mintCodexAuth, refreshCodexAuth } from "../utils/codexAuth.ts";
 import type { SubscriptionName } from "../utils/subscriptionCredentials.ts";
 import {
@@ -279,7 +280,7 @@ async function runProvider(params: ProviderCliParams): Promise<void> {
   }
   if (args._.length) throw new Error("unexpected auth argument");
 
-  p.intro(pc.bgGreen(pc.black(` pullfrog auth ${params.provider.id} `)));
+  p.intro(pc.bgGreen(pc.black(` katak auth ${params.provider.id} `)));
   const spin = p.spinner();
   setActiveSpin(spin);
   try {
@@ -334,7 +335,7 @@ async function resolveDestination(ctx: ConnectContext & { token: string }): Prom
     ctx.spin.stop(pc.red("pullfrog app not installed on this repo"));
     bail(
       `install pullfrog on ${pc.bold(`${remote.owner}/${remote.repo}`)} before configuring auth.\n` +
-        `  ${pc.dim("run:")} ${pc.cyan(`npx pullfrog init`)}`
+        `  ${pc.dim("open:")} ${pc.cyan(connectPageUrl())}`
     );
   }
   ctx.spin.stop(`pullfrog app is installed on ${pc.cyan(`@${remote.owner}`)}`);

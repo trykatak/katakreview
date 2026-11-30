@@ -144,11 +144,11 @@ export async function reportStatusChecks(
     status: "completed",
     conclusion: verdict.wouldApprove ? "success" : "failure",
     output: {
-      title: verdict.wouldApprove ? "Pullfrog would approve" : "Pullfrog would not approve",
+      title: verdict.wouldApprove ? "katak would approve" : "katak would not approve",
       summary:
         (verdict.wouldApprove
-          ? "Pullfrog has no outstanding review feedback on this PR."
-          : "Pullfrog has outstanding review feedback or requested changes on this PR.") +
+          ? "katak has no outstanding review feedback on this PR."
+          : "katak has outstanding review feedback or requested changes on this PR.") +
         verdict.carriedLine,
     },
   };
@@ -209,7 +209,7 @@ async function carriedApproval(ctx: ToolContext, pullNumber: number) {
   return {
     wouldApprove: (await countOutstandingPullfrogThreads(ctx, pullNumber)) === 0,
     sha: primary.checkoutSha,
-    carriedLine: `\n\nPullfrog found nothing to review in the commits since ${from}.`,
+    carriedLine: `\n\nkatak found nothing to review in the commits since ${from}.`,
   };
 }
 

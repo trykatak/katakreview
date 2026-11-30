@@ -140,7 +140,7 @@ export function createRunState(launch: OpencodeLaunch, sessionID: string): RunSt
   const labeler = new SessionLabeler();
   labeler.labelFor(sessionID);
   return {
-    label: "Pullfrog",
+    label: "katak",
     orchestratorSessionID: sessionID,
     labeler,
     todoTracker: launch.ctx.todoTracker,

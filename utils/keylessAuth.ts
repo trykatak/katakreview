@@ -262,12 +262,12 @@ async function forward(input: {
   // a protocol-relative or absolute-form target would carry the token to another host
   const target = new URL(req.url ?? "/", input.config.upstream);
   if (target.origin !== input.config.upstream) {
-    sendError({ res, status: 400, message: "Pullfrog keyless auth: foreign request target" });
+    sendError({ res, status: 400, message: "katak keyless auth: foreign request target" });
     return;
   }
   const token = await input.tokens.get().catch((error: unknown) => {
     log.warning(`» ${input.config.name} keyless auth: ${messageOf(error)}`);
-    sendError({ res, status: 502, message: `Pullfrog keyless auth: ${messageOf(error)}` });
+    sendError({ res, status: 502, message: `katak keyless auth: ${messageOf(error)}` });
     return null;
   });
   if (token === null) return;
@@ -293,7 +293,7 @@ async function forward(input: {
     signal: abort.signal,
   }).catch((error: unknown) => {
     if (!abort.signal.aborted) {
-      sendError({ res, status: 502, message: `Pullfrog keyless auth: ${messageOf(error)}` });
+      sendError({ res, status: 502, message: `katak keyless auth: ${messageOf(error)}` });
     }
     return null;
   });
@@ -324,12 +324,12 @@ async function startGateway(input: {
   const server = createServer((req, res) => {
     // localhost is reachable from the agent's own shell too: the placeholder is what gates it
     if (presentedKey(req) !== input.clientKey) {
-      sendError({ res, status: 401, message: "Pullfrog keyless auth: unrecognized credential" });
+      sendError({ res, status: 401, message: "katak keyless auth: unrecognized credential" });
       return;
     }
     // a client dropping mid-body rejects readBody; unhandled, that would end the run
     forward({ config: input.config, tokens: input.tokens, req, res }).catch((error: unknown) => {
-      sendError({ res, status: 502, message: `Pullfrog keyless auth: ${messageOf(error)}` });
+      sendError({ res, status: 502, message: `katak keyless auth: ${messageOf(error)}` });
     });
   });
   await new Promise<void>((resolve, reject) => {

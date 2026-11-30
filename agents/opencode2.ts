@@ -164,7 +164,7 @@ async function open(launch: OpencodeLaunch): Promise<OpencodeSession> {
   await awaitPullfrogMcp(client, location);
 
   const session = await client.session.create({
-    title: "Pullfrog",
+    title: "katak",
     location,
     model: await sessionModel(launch, client),
     permissions: [
@@ -246,7 +246,7 @@ async function requireGate(client: OpenCodeClient, location: { directory: string
   );
   if (gate?.state.status === "active") return;
   const reason = gate?.state.status === "failed" ? gate.state.error : "not loaded";
-  throw new Error(`opencode did not load Pullfrog's gate plugin (${reason}); refusing to run`);
+  throw new Error(`opencode did not load katak's gate plugin (${reason}); refusing to run`);
 }
 
 class McpPending extends Error {}
@@ -450,7 +450,7 @@ function refusePermission(
       sessionID: request.sessionID,
       requestID: request.id,
       decision: "reject",
-      message: `${request.action} needs an approval nobody can give in a Pullfrog run.`,
+      message: `${request.action} needs an approval nobody can give in a katak run.`,
     })
     .catch((err) => log.warning(`» could not refuse a permission request: ${String(err)}`));
 }
@@ -465,7 +465,7 @@ function refuseForm(
     .cancel({
       sessionID: form.sessionID,
       formID: form.id,
-      message: "Nobody can answer a form in a Pullfrog run.",
+      message: "Nobody can answer a form in a katak run.",
     })
     .catch((err) => log.warning(`» could not refuse a form: ${String(err)}`));
 }

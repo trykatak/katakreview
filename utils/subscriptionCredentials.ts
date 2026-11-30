@@ -110,21 +110,18 @@ export function subscriptionStatusText(subscription: Subscription): string | nul
  */
 export const SUBSCRIPTION_CREDENTIALS: Record<
   string,
-  { label: string; command: string; provider: string }
+  { label: string; provider: string }
 > = {
   CLAUDE_CODE_OAUTH_TOKEN: {
     label: "Claude subscription",
-    command: "pullfrog auth claude",
     provider: "anthropic",
   },
   CODEX_AUTH_JSON: {
     label: "ChatGPT subscription",
-    command: "pullfrog auth codex",
     provider: "openai",
   },
   GROK_AUTH_JSON: {
     label: "Grok subscription",
-    command: "pullfrog auth grok",
     provider: "xai",
   },
 };

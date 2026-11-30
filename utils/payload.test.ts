@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import type { RepoSettings } from "./runContext.ts";
-import { Inputs, JsonPayload, resolvePayload, resolvePromptInput } from "./payload.ts";
+import {
+  Inputs,
+  JsonPayload,
+  resolveCheckFlags,
+  resolvePayload,
+  resolvePromptInput,
+} from "./payload.ts";
 
 describe("Inputs schema", () => {
   it("accepts prompt or prompt_file, both optional at the schema level", () => {
@@ -79,6 +85,27 @@ async function codenavForDispatch(
   });
   return resolvePayload(resolvePromptInput(), {} as RepoSettings).codenav;
 }
+
+describe("status check flags", () => {
+  it.each([
+    [undefined, false, { statusChecks: true, approvalCheck: false }],
+    ["enabled", false, { statusChecks: true, approvalCheck: true }],
+    ["disabled", false, { statusChecks: false, approvalCheck: false }],
+    [undefined, true, { statusChecks: true, approvalCheck: true }],
+    ["enabled", true, { statusChecks: true, approvalCheck: true }],
+    ["disabled", true, { statusChecks: false, approvalCheck: true }],
+  ] as const)(
+    "resolves input %s with approval setting %s",
+    (statusChecksInput, approvalSetting, expected) => {
+      expect(
+        resolveCheckFlags(
+          { status_checks: statusChecksInput },
+          { statusChecks: true, approvalCheck: approvalSetting }
+        )
+      ).toEqual(expected);
+    }
+  );
+});
 
 describe("codenav in the dispatch payload", () => {
   afterEach(() => {

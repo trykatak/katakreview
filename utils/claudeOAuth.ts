@@ -83,7 +83,7 @@ function waitForCode(params: { server: Server; state: string }): Promise<string>
       clearTimeout(timer);
       response
         .writeHead(200, { "content-type": "text/plain; charset=utf-8", connection: "close" })
-        .end("Pullfrog received the sign-in. Return to the terminal.");
+        .end("katak received the sign-in. Return to the terminal.");
       const code = url.searchParams.get("code");
       if (code) resolve(code);
       else

@@ -135,7 +135,7 @@ export async function autoMergeAfterApprove(ctx: ToolContext): Promise<void> {
   const refuseUnprotected = async (): Promise<void> => {
     skip("base branch not protected — refusing CI-ungated merge");
     await comment(
-      "> ⚠️ Approved, but not merged: the base branch has no branch protection. Add a rule with at least one required status check so Pullfrog can hand off to auto-merge."
+      "> ⚠️ Approved, but not merged: the base branch has no branch protection. Add a rule with at least one required status check so katak can hand off to auto-merge."
     );
   };
 
@@ -153,7 +153,7 @@ export async function autoMergeAfterApprove(ctx: ToolContext): Promise<void> {
   if (approval.sha !== headSha) return skip(`approval sha != head ${headSha.slice(0, 7)}`);
 
   const outstanding = await countOutstandingPullfrogThreads(ctx, pullNumber);
-  if (outstanding > 0) return skip(`${outstanding} unresolved Pullfrog thread(s)`);
+  if (outstanding > 0) return skip(`${outstanding} unresolved katak thread(s)`);
 
   const reviews = await ctx.octokit.paginate(ctx.octokit.rest.pulls.listReviews, {
     owner: ctx.repo.owner,
@@ -224,6 +224,6 @@ export async function autoMergeAfterApprove(ctx: ToolContext): Promise<void> {
     `autoMerge: pr=#${pullNumber} @ ${headSha.slice(0, 7)} → merged directly ${merge.data.sha?.slice(0, 7)}`
   );
   await comment(
-    "> ✅ Merged autonomously after Pullfrog approved this PR and resolved all of its own review threads."
+    "> ✅ Merged autonomously after katak approved this PR and resolved all of its own review threads."
   );
 }
