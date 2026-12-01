@@ -15,6 +15,9 @@ describe("validateCompatibility", () => {
     ["0.0.158", "0.0.159"], // bug #129
     ["1.0.0", "1.0.1"], // action patched
     ["1.0.0", "1.1.0"], // action has a new feature (backward compatible)
+    ["1.2.1", "1.1.0"], // 1.2.1 payload remains compatible with action 1.1.0
+    ["1.2.1", "1.0.0"], // 1.2.1 payload remains compatible with action 1.0.0
+    ["1.1.0", "1.2.1"], // action 1.2.1 accepts a 1.1.0 payload
     ["1.0.1", "1.0.0"], // payload is newer (patch)
     ["1.1.0", "1.0.0"], // payload is newer (feature is backward compatible)
   ])("should accept compatible payload %#", (payloadVersion, actionVersion) => {

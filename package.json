@@ -1,6 +1,6 @@
 {
   "name": "katakreview",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "cliContractVersion": "1",
   "type": "module",
   "bin": {

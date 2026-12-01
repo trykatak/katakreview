@@ -117,6 +117,10 @@ interface ModelDef {
 export interface ProviderConfig {
   displayName: string;
   envVars: readonly string[];
+  /** the subset of `envVars` that are secrets a credential pool may choose
+   * between or displace; the rest is endpoint config that must survive a
+   * credential swap. absent means every name in `envVars` is a credential. */
+  credentials?: readonly string[];
   /** credentials authored only via `pullfrog auth <provider>` — never
    * user-facing in `init`, never documented as a manual GHA secret. counted
    * for hasAnyKey / log-redaction purposes but excluded from any prompt /
@@ -1203,6 +1207,7 @@ export const bundledProviders = {
   bedrock: provider({
     displayName: "Amazon Bedrock",
     envVars: ["AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "BEDROCK_MODEL_ID"],
+    credentials: ["AWS_BEARER_TOKEN_BEDROCK"],
     models: {
       // single routing entry — the actual Bedrock model ID is read from
       // BEDROCK_MODEL_ID at run time. see ModelRouting docs for why we
@@ -1222,6 +1227,7 @@ export const bundledProviders = {
       "VERTEX_LOCATION",
       "VERTEX_MODEL_ID",
     ],
+    credentials: ["VERTEX_SERVICE_ACCOUNT_JSON"],
     models: {
       // single routing entry — the actual Vertex AI model ID is read from
       // VERTEX_MODEL_ID at run time. see ModelRouting docs for why we don't
@@ -1238,6 +1244,7 @@ export const bundledProviders = {
     // the resource name is half the endpoint URL and the deployment is the model
     // id, so both are as load-bearing as the key. only the key is sensitive.
     envVars: ["AZURE_API_KEY", "AZURE_RESOURCE_NAME", "AZURE_DEPLOYMENT"],
+    credentials: ["AZURE_API_KEY"],
     models: {
       // single routing entry — the real model is the customer's deployment name,
       // read from AZURE_DEPLOYMENT at run time. see ModelRouting docs for why
@@ -1264,6 +1271,7 @@ export const bundledProviders = {
     // stored context number is config, not proof of a key. the console picks
     // them up from `PROVIDER_EXTRA_SECRET_NAMES` instead.
     envVars: ["OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_API_KEY", "OPENAI_COMPATIBLE_MODEL"],
+    credentials: ["OPENAI_COMPATIBLE_API_KEY"],
     models: {
       // single routing entry — the actual model ID is read from
       // OPENAI_COMPATIBLE_MODEL at run time and the provider is materialized
@@ -1735,6 +1743,20 @@ export function getModelEnvVars(slug: string): string[] {
   return providerConfig.envVars.slice();
 }
 
+/** credential names a pool may select and displace. `envVars` is the auth
+ * heuristic and includes endpoint config for BYOK-endpoint providers. a
+ * provider `credentials` list wins over model-level `ModelDef.envVars`; there
+ * is no model-level `credentials` override. unknown providers return `[]`. */
+export function getModelCredentialVars(slug: string): string[] {
+  const parsed = parseModel(slug);
+  const providerConfig = getProviderConfig(parsed.provider);
+  if (!providerConfig) {
+    return [];
+  }
+
+  return providerConfig.credentials?.slice() ?? getModelEnvVars(slug);
+}
+
 /** managed credentials are authored only via `pullfrog auth <provider>` — they
  * count as "configured" for hasAnyKey-style UI checks but are never offered as
  * a manual-paste option in `init` or the AgentSettings env-var button row.
@@ -1777,9 +1799,10 @@ const HARNESS_ONLY_CREDENTIALS: Record<string, string[]> = {
 /**
  * `getModelEnvVars` minus the credentials only claude-code can present — the
  * right question for every opencode-facing gate (auto-select, key validation).
- * `getModelEnvVars` answers "which credentials can serve this model", which is
- * the product's question; this answers "which can serve it UNDER OPENCODE",
- * which is the only one those gates may act on.
+ * `envVars` lists what must be set for the provider to count as configured;
+ * `credentials` lists the secret subset a pool may displace. this answers
+ * "which can serve the model UNDER OPENCODE", the only question those gates
+ * may act on.
  */
 export function getOpenCodeEnvVars(slug: string): string[] {
   return getModelEnvVars(slug).filter((v) => !CLAUDE_CODE_ONLY_CREDENTIALS.includes(v));
