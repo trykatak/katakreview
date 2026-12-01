@@ -48,6 +48,7 @@ CI failure. The action step fails.
 ### Environment / context
 
 - Action versions: 0.1.153 at [`00ef398`](https://github.com/pullfrog/pullfrog/commit/00ef3986c7a9f5e09f94345df46d2e7856cfff68) and 0.1.154 at [`084ecef`](https://github.com/pullfrog/pullfrog/commit/084ecefe7a6d69e3e5cb979c1279ff0c9b04685c).
+- Published release: the `v0` tag (`v0.1.152`, [`3207e8e`](https://github.com/pullfrog/pullfrog/commit/3207e8e5d5908a538e44a1ccf36ef9e14002e400)) carries the same code: [`models.ts:1266`](https://github.com/pullfrog/pullfrog/blob/3207e8e5d5908a538e44a1ccf36ef9e14002e400/models.ts#L1266), [`utils/credentialPool.ts:171`](https://github.com/pullfrog/pullfrog/blob/3207e8e5d5908a538e44a1ccf36ef9e14002e400/utils/credentialPool.ts#L171) and [`:276`](https://github.com/pullfrog/pullfrog/blob/3207e8e5d5908a538e44a1ccf36ef9e14002e400/utils/credentialPool.ts#L276).
 - Runner: `node24`.
 - Provider: `openai-compatible/byok` for the observed run and deterministic test.
 - GitHub Action run link: omitted because the observed run is in a private repository. The log lines below are verbatim.
