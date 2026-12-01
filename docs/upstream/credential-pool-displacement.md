@@ -93,7 +93,7 @@ We observed the failure in [`trykatak/katakreview`](https://github.com/trykatak/
 
 ## b. Record
 
-Status: draft
+Status: filed https://github.com/pullfrog/pullfrog/issues/140 2026-12-01
 
 - Base SHA: [`084ecefe7a6d69e3e5cb979c1279ff0c9b04685c`](https://github.com/pullfrog/pullfrog/commit/084ecefe7a6d69e3e5cb979c1279ff0c9b04685c), upstream version 0.1.154.
 - Fix branch: [`patch/credential-pool-displacement`](https://github.com/trykatak/katakreview/tree/patch/credential-pool-displacement) on `trykatak/katakreview`.
