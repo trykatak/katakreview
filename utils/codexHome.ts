@@ -64,6 +64,7 @@ import { dirname, join } from "node:path";
 import type { CredentialEntry } from "@opencode/client";
 import { getProviderGatewayUrl } from "../models.ts";
 import { log } from "./cli.ts";
+import { consoleHomeUrl } from "./consoleUrl.ts";
 import { type CodexAuthBody, parseCodexAuthBody, stringifyCodexAuthBody } from "./codexOAuth.ts";
 import { decodeJwtExpMs } from "./oauthShared.ts";
 import { SUBSCRIPTION_DATA_DIR_STATE } from "./oauthWriteback.ts";
@@ -124,7 +125,7 @@ function isRejectedChain(body: CodexAuthBody): boolean {
   if (!body.refresh_rejected_at) return false;
   log.warning(
     `» ${CODEX_AUTH_ENV} was rejected by OpenAI at ${body.refresh_rejected_at} and cannot be ` +
-      `refreshed — re-run \`npx pullfrog auth codex\`. skipping it for this run.`
+      `refreshed. Connect your subscription in the katak console: ${consoleHomeUrl()}. Skipping it for this run.`
   );
   return true;
 }
@@ -269,7 +270,7 @@ export function openCodeV2Credentials() {
       {
         id: `cred_pullfrog_${integrationID}`,
         integrationID,
-        label: "Pullfrog",
+        label: "katak",
         active: true,
         value,
       },
@@ -420,7 +421,7 @@ function isXaiRejectedChain(body: XaiAuthBody): boolean {
   if (!body.refresh_rejected_at) return false;
   log.warning(
     `» ${XAI_AUTH_ENV} was rejected by xAI at ${body.refresh_rejected_at} and cannot be ` +
-      `refreshed — re-run \`npx pullfrog auth grok\`. skipping it for this run.`
+      `refreshed. Connect your subscription in the katak console: ${consoleHomeUrl()}. Skipping it for this run.`
   );
   return true;
 }
@@ -460,7 +461,7 @@ export function installCodexHome(): InstalledCodexHome | null {
   if (!body.tokens.id_token) {
     log.warning(
       `» ${CODEX_AUTH_ENV} carries no id_token — the codex CLI cannot load it. ` +
-        `re-run \`npx pullfrog auth codex\` to mint a complete credential.`
+        `Connect your subscription in the katak console to mint a complete credential: ${consoleHomeUrl()}.`
     );
     return null;
   }

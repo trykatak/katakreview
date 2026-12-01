@@ -1,6 +1,6 @@
-# `pullfrog/get-installation-token`
+# `trykatak/katakreview/get-installation-token`
 
-Get a GitHub App installation token in a workflow job. This convenience action makes it easier to integrate Pullfrog into existing CI workflows.
+Get a GitHub App installation token in a workflow job. This convenience action makes it easier to integrate katak into existing CI workflows.
 
 This action:
 
@@ -13,7 +13,7 @@ This action:
 ## Requirements
 
 - Workflow or job permissions must include `id-token: write`.
-- The Pullfrog GitHub App must be installed on the target repositories.
+- The katak GitHub App must be installed on the target repositories.
 - If you pass `repos`, each repository must be installed for the same app installation.
 
 ## Inputs
@@ -73,7 +73,7 @@ jobs:
       - name: Checkout another repo with installation token
         uses: actions/checkout@v6
         with:
-          repository: pullfrog/pullfrog
+          repository: trykatak/katakreview
           token: ${{ steps.token.outputs.token }}
           path: action-repo
 ```

@@ -222,7 +222,7 @@ async function main() {
     bail(
       `your token is missing the ${pc.bold('"repo"')} scope.\n` +
         `  ${pc.dim("run:")} gh auth refresh --scopes repo\n` +
-        `  ${pc.dim("then:")} npx pullfrog init`
+        `  ${pc.dim("then:")} re-run the katak init command`
     );
   }
 

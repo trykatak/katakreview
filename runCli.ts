@@ -313,7 +313,7 @@ function runPackageCli(context: RuntimeContext, packageSpec: string, cliArgs: st
   // error plumbing is initialized. without it a runner with a broken launcher
   // fails with no annotation and no PR comment at all.
   console.log(
-    `::error::Pullfrog could not start: no working npx or corepack on this runner's PATH. ` +
+    `::error::katak could not start: no working npx or corepack on this runner's PATH. ` +
       `This usually means a self-hosted runner has an incomplete Node installation. PATH was: ${context.env.PATH ?? "<empty>"}`
   );
   throw new Error(

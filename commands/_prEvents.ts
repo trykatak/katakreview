@@ -96,7 +96,7 @@ export async function pollPrEvents(
     }
     if (response.status === 404) {
       throw new PrEventsAccessError(
-        `repository ${ctx.owner}/${ctx.repo} not found or Pullfrog not installed on it.`
+        `repository ${ctx.owner}/${ctx.repo} not found or katak not installed on it.`
       );
     }
     if (!response.ok) {

@@ -226,11 +226,11 @@ function findEmbeddedDispatchPayload(text: string): unknown {
 function assertDispatchPayloadIntact(promptInput: string): void {
   if (!findEmbeddedDispatchPayload(promptInput)) return;
   throw new Error(
-    "this workflow wraps `${{ inputs.prompt }}` in other text, so Pullfrog's dispatch payload " +
+    "this workflow wraps `${{ inputs.prompt }}` in other text, so katak's dispatch payload " +
       "can't be read and the run would lose its pull request context, its progress comment, and " +
-      "its standing instructions. in `.github/workflows/pullfrog.yml`, set `prompt:` to exactly " +
+      "its standing instructions. in the katak workflow file (`.github/workflows/katak.yml` as written by `/connect`), set `prompt:` to exactly " +
       "`${{ inputs.prompt }}`, and move your own preamble into Standing instructions in the " +
-      "Pullfrog console."
+      "katak console."
   );
 }
 
@@ -303,28 +303,6 @@ function resolvePromptFile(input: string): string {
   return content;
 }
 
-/**
- * `status_checks` is deprecated: both checks it governed are now repo settings, editable in
- * the console, and the server reads those directly (it never parses workflow YAML, so an
- * input could never gate the server-seeded `pullfrog` check anyway).
- *
- * Honoured INDEFINITELY on v0, not on a countdown. The backfill covered every repo the app
- * can currently read, but a dormant install (uninstalled or suspended, so its workflow is
- * unreadable) can return at any time carrying this input, and would lose a required check the
- * moment it went inert. That condition never expires, so do not promise a removal here —
- * dropping it is a v1 question. Warn instead; the annotation surfaces on the run.
- */
-function warnIfDeprecatedStatusChecks(value: string | undefined): string | undefined {
-  if (value !== undefined) {
-    core.warning(
-      "`status_checks` is deprecated. Both checks are now repository settings — open the " +
-        "Pullfrog console for this repo (Automations → Review PRs) and set them there, then " +
-        "remove `status_checks` from your workflow. It keeps working until you do."
-    );
-  }
-  return value;
-}
-
 function resolveNonPromptInputs() {
   return Inputs.omit("prompt", "prompt_file").assert({
     model: core.getInput("model") || undefined,
@@ -334,9 +312,22 @@ function resolveNonPromptInputs() {
     cwd: core.getInput("cwd") || undefined,
     push: core.getInput("push") || undefined,
     shell: core.getInput("shell") || undefined,
-    status_checks: warnIfDeprecatedStatusChecks(core.getInput("status_checks") || undefined),
+    status_checks: core.getInput("status_checks") || undefined,
     progress_comments: core.getInput("progress_comments") || undefined,
   });
+}
+
+export function resolveCheckFlags(
+  inputs: { status_checks?: "enabled" | "disabled" | undefined },
+  repoSettings: Pick<RepoSettings, "statusChecks" | "approvalCheck">
+): { statusChecks: boolean; approvalCheck: boolean } {
+  return {
+    statusChecks:
+      inputs.status_checks === undefined
+        ? repoSettings.statusChecks
+        : inputs.status_checks === "enabled",
+    approvalCheck: repoSettings.approvalCheck || inputs.status_checks === "enabled",
+  };
 }
 
 export function resolvePayload(
@@ -349,6 +340,7 @@ export function resolvePayload(
       : [resolvedPromptInput, undefined];
 
   const inputs = resolveNonPromptInputs();
+  const checkFlags = resolveCheckFlags(inputs, repoSettings);
 
   // resolve event - use type guard for jsonPayload.event, fallback to unknown trigger
   const rawEvent = jsonPayload?.event;
@@ -444,20 +436,8 @@ export function resolvePayload(
     // setting says, so the prompt can tell that apart from a repo that chose `disabled`
     shellUnsandboxable: false,
 
-    // the `pullfrog` run-lifecycle check. ON by default — the whole point is that a PR
-    // shows whether Pullfrog is running without anyone having to opt in. the workflow
-    // input is the source of truth when set (mirrors `push`); otherwise the repo
-    // setting decides.
-    runStatusCheck:
-      inputs.status_checks === undefined
-        ? repoSettings.statusChecks
-        : inputs.status_checks === "enabled",
-
-    // the `pullfrog-approval` verdict check. `Repo.approvalCheck` is authoritative; the
-    // `status_checks` input is DEPRECATED but still honoured, for the dormant installs the
-    // backfill could not read (see `warnIfDeprecatedStatusChecks`). OR rather than override:
-    // this can only ever turn the check ON, never off, so no existing user loses it.
-    approvalCheck: repoSettings.approvalCheck || inputs.status_checks === "enabled",
+    runStatusCheck: checkFlags.statusChecks,
+    approvalCheck: checkFlags.approvalCheck,
 
     // temporary progress chrome. the workflow input is the source of truth when
     // set (mirrors `push`); otherwise the repo setting decides. defaults to true.

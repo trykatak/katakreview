@@ -10,7 +10,7 @@ export async function runCli(input: { args: string[]; prog: string; showHelp?: b
   if (input.showHelp || args["--help"] || !args._.length) {
     console.log(`usage: ${input.prog} run PROMPT
 
-start a Pullfrog run, like the console's prompt box, and print its URL.
+start a katak run, like the console's prompt box, and print its URL.
 name the issue or pull request in the prompt:
 
   ${input.prog} run "enrich issue #42"

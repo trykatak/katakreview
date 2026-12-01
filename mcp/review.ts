@@ -148,7 +148,7 @@ export async function approveAfterFix(ctx: ToolContext): Promise<void> {
   const outstanding = await countOutstandingPullfrogThreads(ctx, pullNumber);
   if (outstanding > 0) {
     log.info(
-      `skipping fix auto-approval: ${outstanding} unresolved Pullfrog review thread(s) still open on #${pullNumber}`
+      `skipping fix auto-approval: ${outstanding} unresolved katak review thread(s) still open on #${pullNumber}`
     );
     return;
   }
@@ -170,9 +170,9 @@ export async function approveAfterFix(ctx: ToolContext): Promise<void> {
   // as the approval body, falling back to a concise statement when absent.
   const summary = ctx.toolState.lastProgressBody?.trim();
   const body =
-    "> ✅ Pullfrog addressed all of its review feedback on this PR.\n\n" +
+    "> ✅ katak addressed all of its review feedback on this PR.\n\n" +
     (summary ||
-      "all Pullfrog-raised review threads are resolved — no outstanding findings remain.");
+      "all katak-raised review threads are resolved — no outstanding findings remain.");
 
   const params: RestEndpointMethodTypes["pulls"]["createReview"]["parameters"] = {
     owner: ctx.repo.owner,
@@ -486,7 +486,7 @@ export const CreatePullRequestReview = type({
   ),
   approved: type.boolean
     .describe(
-      "a boolean. Set to true to submit as an approval. Use for `> ✅ No new issues found.` reviews where the PR is mergeable as-is and nothing in the body warrants code changes — approving also suppresses the Fix-button footer affordance so users don't dispatch a fix run on non-actionable feedback. Reserve approved: false for `> ℹ️ ...` (minor suggestions inline), `> [!IMPORTANT]` (recommended changes), and `> [!CAUTION]` (critical) reviews. Defaults to false (comment-only review). Mutually exclusive with request_changes. Approval is REJECTED while any unresolved Pullfrog review thread remains open on the PR (not just the latest commit's diff): resolve the threads the current code addresses (reply + resolve_review_thread) first, or submit a non-approving review if a real issue remains."
+      "a boolean. Set to true to submit as an approval. Use for `> ✅ No new issues found.` reviews where the PR is mergeable as-is and nothing in the body warrants code changes — approving also suppresses the Fix-button footer affordance so users don't dispatch a fix run on non-actionable feedback. Reserve approved: false for `> ℹ️ ...` (minor suggestions inline), `> [!IMPORTANT]` (recommended changes), and `> [!CAUTION]` (critical) reviews. Defaults to false (comment-only review). Mutually exclusive with request_changes. Approval is REJECTED while any unresolved katak review thread remains open on the PR (not just the latest commit's diff): resolve the threads the current code addresses (reply + resolve_review_thread) first, or submit a non-approving review if a real issue remains."
     )
     .optional(),
   request_changes: type.boolean
@@ -634,8 +634,8 @@ export function CreatePullRequestReviewTool(ctx: ToolContext) {
             const listRef = formatMcpToolRef(ctx.agentId, "get_review_comments");
             const resolveRef = formatMcpToolRef(ctx.agentId, "resolve_review_thread");
             throw new Error(
-              `cannot approve: ${outstanding} unresolved Pullfrog review thread(s) still open on this PR. ` +
-                `approval requires every prior Pullfrog finding to be resolved, not just the latest commits to be clean. ` +
+              `cannot approve: ${outstanding} unresolved katak review thread(s) still open on this PR. ` +
+                `approval requires every prior katak finding to be resolved, not just the latest commits to be clean. ` +
                 `inspect them with \`${listRef}\`; for each thread the current code genuinely addresses, reply then call \`${resolveRef}\`, and retry this approval. ` +
                 `if any thread is a real outstanding issue, do NOT approve — submit a non-approving review (omit \`approved\`) that covers it instead.`
             );
@@ -1212,6 +1212,7 @@ async function publishDraftReview(
       unselectedProxyDefault: ctx.toolState.unselectedProxyDefault,
       oss: ctx.oss,
       owner: ctx.repo.owner,
+      triggeredBy: true,
     });
 
     return await ctx.octokit.rest.pulls.submitReview({

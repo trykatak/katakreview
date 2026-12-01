@@ -1,30 +1,3 @@
-/**
- * End-of-run cleanup phases extracted out of `main.ts`. Four shapes:
- *
- *   - `persistRunArtifacts`: best-effort post-review cleanup + summary +
- *     learnings persistence. Shared by both the success path and the
- *     error-catch path; idempotent (each step has its own guard against
- *     double-execution).
- *
- *   - `finalizeSuccessRun`: success-only — calls `persistRunArtifacts`
- *     first, then surfaces harness-side failures in the progress comment,
- *     deletes stranded progress comments, writes the GitHub Actions job
- *     summary, and emits the structured output marker.
- *
- *   - `finalizeRunChecks`: success-only, after `handleAgentResult` — the
- *     `pullfrog` checks and auto-merge, on the run's final outcome.
- *
- *   - `writeRunErrorOutputs`: error-only — writes the rendered error
- *     summary to the Actions summary tab and mirrors it to the PR
- *     progress comment. The catch path calls this and then
- *     `persistRunArtifacts` separately so the rendered error lands before
- *     the persistence calls, in case the latter throw.
- *
- * All four swallow their own non-fatal errors (`log.debug` or empty
- * `catch {}`) so a cleanup failure can't flip an already-decided run
- * outcome.
- */
-
 import * as core from "@actions/core";
 import type { AgentResult } from "../agents/shared.ts";
 import { deleteProgressComment } from "../mcp/comment.ts";
@@ -61,28 +34,6 @@ export async function persistRunArtifacts(toolContext: ToolContext): Promise<voi
   await persistXrepoLearnings(toolContext);
 }
 
-/**
- * Run the success-path cleanup waterfall:
- *
- *   1. shared best-effort cleanup via `persistRunArtifacts`
- *   2. when the harness returned `success=false` (e.g. unsubmitted-review
- *      gate exhausted retries, stop-hook persistently failing), render via
- *      `renderRunError` and surface the error in BOTH the progress comment
- *      (rendered.comment) and the Actions job summary (rendered.summary,
- *      prepended below in step 4) — same classifier as the catch path so
- *      the user sees it instead of a deleted-comment void / empty summary
- *      tab
- *   3. when the run succeeded, some write landed (`wasUpdated`), but the
- *      progress comment was never finalized via `report_progress`, delete
- *      the stranded comment (abandoned checklist, or a substantive artifact
- *      written via another MCP write tool that skipped report_progress). a
- *      run where NO write landed keeps its comment for handleAgentResult to
- *      salvage into — see the `wasUpdated` guard below and #868
- *   4. write the GitHub Actions step summary (best-effort — a write
- *      failure must not throw past this point because we'd hit the outer
- *      catch and clobber any progress comment we just wrote)
- *   5. emit the structured output marker for tests + workflow consumers
- */
 export async function finalizeSuccessRun(input: {
   toolContext: ToolContext;
   toolState: ToolState;
@@ -91,14 +42,6 @@ export async function finalizeSuccessRun(input: {
 }): Promise<void> {
   await persistRunArtifacts(input.toolContext);
 
-  // shared rendering for the !success branch — same classifier as the
-  // outer catch path (BillingError reclassify → hang → BYOK billing →
-  // api-key → generic), so a harness-returned `{success: false}` lands an
-  // actionable error block in the job summary alongside the matching body
-  // in the progress comment. hang and generic get the `### ❌ Pullfrog
-  // failed` H3 banner; BillingError, BYOK billing, and api-key render
-  // their own provider-specific framing (no banner). renders once; reused
-  // for both surfaces below.
   const rendered = !input.result.success
     ? renderRunError({
         errorMessage: input.result.error || "agent run failed",
@@ -162,22 +105,12 @@ export async function finalizeSuccessRun(input: {
     log.debug(`job summary write failed: ${error}`);
   }
 
-  // SELFHOST: report token usage/cost back to the dispatcher's analytics.
-  // best-effort — a failed report must never fail the run. authenticated by
-  // the dispatcher-issued run token stashed during payload parse.
-  void reportUsage(input.toolState).catch(() => {});
+  await reportUsage(input.toolState);
 
   if (input.toolState.output) {
-    log.info(`::pullfrog-output::${Buffer.from(input.toolState.output).toString("base64")}`);
     core.setOutput("result", input.toolState.output);
   }
 
-  // proactive approve-when-clean for the Fix-all / Fix-👍s flow: when a
-  // fix_review run succeeded and every Pullfrog finding it raised is resolved,
-  // post an approving review. composes with create_pull_request_review's gate
-  // (which blocks a bad approval) — this is the approve side. runs before the
-  // status check so the verdict it records lands on `pullfrog-approval`.
-  // best-effort: a failure must not flip the run's outcome.
   if (input.result.success) {
     await approveAfterFix(input.toolContext).catch((error) => {
       log.debug(`fix auto-approval failed: ${error}`);
@@ -185,11 +118,6 @@ export async function finalizeSuccessRun(input: {
   }
 }
 
-/**
- * Finalize the success path's checks on the run's FINAL outcome, which `handleAgentResult` decides
- * after `finalizeSuccessRun`: a run it fails for landing no GitHub write would otherwise leave a
- * green `pullfrog` check, and the first terminal write wins (#1682).
- */
 export async function finalizeRunChecks(
   toolContext: ToolContext,
   params: { runSucceeded: boolean }
@@ -198,12 +126,6 @@ export async function finalizeRunChecks(
   await reportStatusChecks(toolContext, params);
 
   if (params.runSucceeded) {
-    // bounded, experimental autonomous merge of any PR Pullfrog approved
-    // (contributor PRs included, not just its own). runs after approveAfterFix so
-    // it can consume the verdict that call (or create_pull_request_review) just
-    // recorded. enables GitHub native auto-merge (or direct-merges an already-
-    // mergeable PR); best-effort, never flips the outcome. runs after our own checks
-    // are finalized, or their `in_progress` alone makes the PR `unstable` (#1533).
     await autoMergeAfterApprove(toolContext).catch((error) => {
       // 409 = the direct-merge fallback lost a TOCTOU race (a commit landed
       // mid-merge) — the expected "don't merge" outcome, stays quiet. anything
@@ -252,4 +174,6 @@ export async function writeRunErrorOutputs(input: {
   } catch (error) {
     log.warning(`error comment failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+
+  await reportUsage(input.toolState);
 }

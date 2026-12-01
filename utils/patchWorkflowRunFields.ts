@@ -105,7 +105,7 @@ export async function patchWorkflowRunFields(
           // a run Pullfrog neither dispatched nor could record (see wiki/run-correlation.md), so
           // no annotation: the runner can't act on it, and the server logs each one.
           ctx.toolState.workflowRunUnclaimed = true;
-          log.info(`» Pullfrog has no record of run ${ctx.runId}; skipping run metadata updates`);
+          log.info(`» katak has no record of run ${ctx.runId}; skipping run metadata updates`);
           return;
         }
         if (!response.ok) throw new Error(`PATCH workflow-run: ${response.status}`);

@@ -325,7 +325,7 @@ const githubRequest = async <T>(
   const url = `https://api.github.com${path}`;
   const requestHeaders = {
     Accept: "application/vnd.github.v3+json",
-    "User-Agent": "Pullfrog-Installation-Token-Generator/1.0",
+    "User-Agent": "katak-Installation-Token-Generator/1.0",
     ...headers,
   };
 
@@ -511,16 +511,16 @@ export async function acquireNewToken(opts?: AcquireTokenOptions): Promise<strin
   // local-dev only. see #739.
   if (process.env.GITHUB_ACTIONS === "true") {
     throw new Error(
-      "missing `permissions: id-token: write` on the katakpull workflow job.\n" +
+      "missing `permissions: id-token: write` on the katak workflow job.\n" +
         "\n" +
-        "katakpull mints short-lived GitHub App installation tokens via OIDC and\n" +
+        "katak mints short-lived GitHub App installation tokens via OIDC and\n" +
         "requires `id-token: write` to be granted at the job level. add the\n" +
         "following to your workflow yaml:\n" +
         "\n" +
         "  jobs:\n" +
         "    katak:\n" +
         "      permissions:\n" +
-        "        id-token: write   # mint katakpull installation tokens via OIDC\n" +
+        "        id-token: write   # mint katak installation tokens via OIDC\n" +
         "        contents: read    # for actions/checkout\n" +
         "\n" +
         `see the katak console's /connect page for the full template: ${connectPageUrl()}`

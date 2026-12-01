@@ -26,14 +26,14 @@ export const MIN_NODE_MAJOR = 24;
  */
 async function rerunOnBootstrapNode(args: string[]): Promise<void> {
   const node = process.env.PULLFROG_NODE;
-  const found = `the runner's npx launched Pullfrog on Node ${process.versions.node} (${process.execPath}), which is below Node ${MIN_NODE_MAJOR}`;
+  const found = `the runner's npx launched katak on Node ${process.versions.node} (${process.execPath}), which is below Node ${MIN_NODE_MAJOR}`;
   // equal to ours means the bootstrap itself ran on it, and re-running would loop
   if (!node || node === process.execPath) {
     // the post step must never fail a finished run (#815)
     if (args.includes("--post")) core.warning(found);
     else
       core.setFailed(
-        `${found}. bump the Pullfrog action ref, or make the runner's npx use Node ${MIN_NODE_MAJOR}.`
+        `${found}. bump the katak action ref, or make the runner's npx use Node ${MIN_NODE_MAJOR}.`
       );
     return;
   }

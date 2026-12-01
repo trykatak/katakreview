@@ -1460,7 +1460,7 @@ export const claude = agent({
         `» ${CLAUDE_EFFORT_ENV}=${effortEnvOverride} in the run env overrides the effort setting for this session`
       );
     }
-    log.debug(`» starting Pullfrog (Claude Code): ${cliPath} ${baseArgs.join(" ")}`);
+    log.debug(`» starting katak (Claude Code): ${cliPath} ${baseArgs.join(" ")}`);
     log.debug(`» working directory: ${repoDir}`);
 
     // gate server lives only as long as the claude subprocess does. the
@@ -1470,7 +1470,7 @@ export const claude = agent({
     await using gateServer = await startGateServer(ctx);
 
     const result = await runClaude({
-      label: "Pullfrog",
+      label: "katak",
       cmd: cliPath,
       cwd: repoDir,
       env: { ...env, [STOP_HOOK_GATE_URL_ENV]: gateServer.url },

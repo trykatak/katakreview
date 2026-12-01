@@ -87,7 +87,7 @@ export async function handleAgentResult(ctx: HandleAgentResultParams): Promise<M
         await reportErrorToComment({
           toolState,
           error: renderFailure({
-            headline: "Pullfrog couldn't post its answer to GitHub.",
+            headline: "katak couldn't post its answer to GitHub.",
             detail: "GitHub refused the write; its error is below. Re-trigger to try again.",
             error: getErrorMessage(writeError),
           }),

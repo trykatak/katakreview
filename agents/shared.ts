@@ -144,7 +144,7 @@ export const LENS_BUDGET_MS = 20 * 60_000;
 export const RESERVE_DISPATCH_REFUSAL =
   "the run is within 5 minutes of its time limit, so no subagent may start. Submit your work now, with what you have.";
 export const LENS_STOPPED_DISPATCH_REFUSAL =
-  "Pullfrog stopped a review specialist in this run for exceeding its time budget, so no other may start. Continue with the findings you have.";
+  "katak stopped a review specialist in this run for exceeding its time budget, so no other may start. Continue with the findings you have.";
 
 /**
  * Context passed to agent.run() and threaded through the post-run loop.

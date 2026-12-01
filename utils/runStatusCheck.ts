@@ -1,63 +1,12 @@
-/**
- * Single source of truth for the `pullfrog` commit-status check-run — the row a PR's
- * checks list shows while a run is in flight and after it ends.
- *
- * Pullfrog dispatches its workflow with `ref: <default branch>`, so the GitHub Actions
- * run attaches its check suite to the default branch head and never to the PR head.
- * Nothing about a run is therefore visible from the PR itself unless we post this
- * check-run against the PR head sha ourselves.
- *
- * Created `in_progress` by the server at dispatch — before the runner boots, and
- * upstream of every action-side failure that would otherwise leave the PR silent
- * (billing 402, token resolution, bad model slug, missing provider key). Moved to a
- * terminal conclusion by whichever of three actors reaches it first, all calling
- * `finalizeRunStatusCheck`:
- *
- *   1. the action at run end (`reportStatusChecks`)
- *   2. the `workflow_run.completed` webhook (covers cancel / SIGKILL / early throw)
- *   3. the hourly stuck-run reaper (covers a dropped webhook)
- *
- * That three-layer close-out is what makes an `in_progress` check safe here: a check
- * stranded `in_progress` on a required branch-protection rule would block merges
- * forever, which is why this file did not exist before.
- */
+import { repoConsoleUrl } from "./consoleUrl.ts";
 
-/**
- * the run-lifecycle check. verdict-agnostic — it reports that a run happened, not what it
- * found.
- *
- * **DO NOT RENAME.** A check run has no separate display name, so this string is also the
- * context branch protection matches on. Renaming it on 2026-08-02 stopped the old context
- * reporting and blocked merges on four customer repos; it was reverted. Most installs'
- * branch protection is unreadable to us, so the blast radius cannot even be measured.
- * See wiki/review-approval.md.
- */
-export const RUN_STATUS_CHECK_NAME = "pullfrog";
+export const RUN_STATUS_CHECK_NAME = "katak-review";
 
-/**
- * GitHub's own Actions app. It publishes a check run per job, named after the
- * job — and the generated workflow's job is also called `pullfrog`, so the
- * collision is structural rather than incidental. Renaming our check is not
- * available: it was tried on 2026-08-02 and blocked merges on four customer
- * repos (see above), so the reuse lookup filters instead. See #1196.
- */
 export const GITHUB_ACTIONS_APP_SLUG = "github-actions";
 
 /** the review-verdict check. opt-in, terminal-only, and deliberately separate from the above. */
-export const APPROVAL_CHECK_NAME = "pullfrog-approval";
+export const APPROVAL_CHECK_NAME = "katak-review-approval";
 
-/**
- * The terminal states we report: exactly GitHub's check-run `conclusion` enum.
- *
- * NOT `WorkflowRunStatus`. `stale` is a valid `workflow_run.conclusion` and is
- * NOT a member of the Checks API enum, which GitHub's own 422 enumerates as
- * `["success", "failure", "neutral", "cancelled", "timed_out",
- * "action_required", "skipped"]`. Admitting it here let
- * `checkConclusionFromStatus` type-check while producing a value the wire
- * always rejects, so 100% of reaper-expired rows failed close-out — and since
- * the failure left `checkRunId` set, the hourly sweep re-sent the same illegal
- * conclusion forever. See [#1178](https://github.com/pullfrog/app/issues/1178).
- */
 export type RunStatusCheckConclusion =
   | "success"
   | "failure"
@@ -136,69 +85,50 @@ export interface RunStatusCheckOctokit {
 }
 
 const IN_PROGRESS_OUTPUT = {
-  title: "katakpull is running",
-  summary: "katakpull is working on this pull request. This check updates when the run finishes.",
+  title: "katak is running",
+  summary: "katak is working on this pull request. This check updates when the run finishes.",
 };
 
-/**
- * Repo console deep-link, anchored at the Review PRs card that holds the toggle. Origin is
- * hardcoded to match `billingErrors.ts`, the established pattern for console links from the
- * action. Appended last to every non-success summary so a user whose merge is blocked by a
- * check they never asked for can reach the off switch — but a one-off failure must not read
- * as "the remedy is to turn this off", so the link names the exact toggle and never leads.
- */
 function disableCheckLine(owner: string, repo: string): string {
-  const url = `https://katak.vayazka.com/healthz`; // SELFHOST: no hosted console — point at the dispatcher
-  return `\n\nThis check reports run status only and gates nothing unless you required it in branch protection. [Turn off the run status check →](${url})`;
+  const url = repoConsoleUrl({ owner, name: repo });
+  return `\n\nThis check reports run status only and gates nothing unless you required it in branch protection. To turn it off, set \`status_checks: disabled\` on the action in your workflow. [Open this repository in katak →](${url})`;
 }
 
-/**
- * The logs link. GitHub renders `details_url` as "View more details on Pullfrog" whatever it
- * points at, so a summary that says "see the run logs" without linking them leaves the user
- * with no visible way to reach them (measured on a real failed check: the only link in the
- * panel was the off switch). Every finalizer's `detailsUrl` is the Actions run or the
- * upstream URL shortener that redirects to it; undefined means no run ever existed.
- */
 function logsLine(detailsUrl: string | undefined): string {
   return detailsUrl ? `\n\n[View the run logs →](${detailsUrl})` : "";
 }
 
 const TERMINAL_OUTPUT: Record<RunStatusCheckConclusion, { title: string; summary: string }> = {
   success: {
-    title: "katakpull run completed",
-    summary: "The katakpull run finished successfully.",
+    title: "katak run completed",
+    summary: "The katak run finished successfully.",
   },
   failure: {
-    title: "katakpull run failed",
-    summary: "The katakpull run failed.",
+    title: "katak run failed",
+    summary: "The katak run failed.",
   },
   cancelled: {
-    title: "katakpull run cancelled",
-    summary: "The katakpull run was cancelled before it finished.",
+    title: "katak run cancelled",
+    summary: "The katak run was cancelled before it finished.",
   },
   timed_out: {
-    title: "katakpull run timed out",
-    summary: "The katakpull run exceeded its timeout.",
+    title: "katak run timed out",
+    summary: "The katak run exceeded its timeout.",
   },
   action_required: {
-    title: "katakpull run needs attention",
-    summary: "The katakpull run stopped and needs attention.",
+    title: "katak run needs attention",
+    summary: "The katak run stopped and needs attention.",
   },
   neutral: {
-    title: "katakpull run finished",
-    summary: "The katakpull run finished without a pass or fail outcome.",
+    title: "katak run finished",
+    summary: "The katak run finished without a pass or fail outcome.",
   },
   skipped: {
-    title: "katakpull run skipped",
-    summary: "This run was superseded by another Pullfrog run.",
+    title: "katak run skipped",
+    summary: "This run was superseded by another katak run.",
   },
 };
 
-/**
- * Terminal output for a conclusion. A non-success links the run logs first — that is what a
- * failed check is for — then the review, and only then the console deep-link, so the off
- * switch is reachable from a check the user never asked for without being the headline.
- */
 function terminalOutput(params: {
   conclusion: RunStatusCheckConclusion;
   owner: string;
@@ -212,7 +142,7 @@ function terminalOutput(params: {
   // rendered markdown in the check's detail panel. (Check-run `actions` are NOT links:
   // they are buttons that fire `check_run.requested_action`, so they cannot navigate.)
   const review = params.reviewUrl
-    ? `\n\n[View the review Pullfrog posted →](${params.reviewUrl})`
+    ? `\n\n[View the review katak posted →](${params.reviewUrl})`
     : "";
   if (params.conclusion === "success") {
     const note = params.note ? `\n\n${params.note}` : "";
@@ -242,10 +172,6 @@ export async function createRunStatusCheck(params: {
   headSha: string;
   detailsUrl: string | undefined;
 }): Promise<number | undefined> {
-  // reuse an in-flight check on this sha rather than adding a second identical row.
-  // concurrent Pullfrog runs on one head are routine (an auto-review plus an @pullfrog
-  // mention, say), and "is Pullfrog running on this commit?" has one answer, not two.
-  // whichever run finishes first resolves it; the others re-PATCH the same conclusion.
   const existing = await params.octokit.rest.checks
     .listForRef({
       owner: params.owner,
@@ -255,12 +181,6 @@ export async function createRunStatusCheck(params: {
       status: "in_progress",
     })
     .catch(() => undefined);
-  // ...but only a check we can actually PATCH. the generated workflow names its
-  // job `pullfrog`, so GitHub Actions publishes a check run with the SAME name
-  // for every Pullfrog run, owned by app 15368. adopting that one meant our own
-  // check was never created, `WorkflowRun.checkRunId` pointed at a foreign row,
-  // and every close-out path — action, webhook, both reaper sweeps — 403'd with
-  // `Invalid app_id 15368`. see #1196.
   const reusable = existing?.data.check_runs.find(
     (run) => run.app?.slug !== GITHUB_ACTIONS_APP_SLUG
   );
@@ -279,16 +199,6 @@ export async function createRunStatusCheck(params: {
   return created.data.id;
 }
 
-/**
- * Move an existing check-run to its terminal conclusion.
- *
- * A PATCH, not a second create: `POST /check-runs` with the same name + sha creates a
- * SECOND row rather than replacing the first, so creating twice would show the PR two
- * contradictory `pullfrog` rows. (That is a real bug today — `finalizeSuccessRun` posts
- * success and a later throw posts failure, both as fresh rows.)
- *
- * Returns the sha the check is on, which a push during the run leaves behind the PR head.
- */
 export async function finalizeRunStatusCheck(params: {
   octokit: RunStatusCheckOctokit;
   owner: string;
@@ -320,15 +230,6 @@ export async function finalizeRunStatusCheck(params: {
   return updated.data.head_sha;
 }
 
-/**
- * Post an already-terminal check-run in one call.
- *
- * The fallback for runs that never got a server-created check to update: a rolling
- * deploy where the dispatch payload predates `checkRun`, or a workflow invoked outside
- * Pullfrog's own dispatch path (`prompt_file`, a hand-written step). Also the second row
- * a review posts on a head pushed mid-run, which no backstop could close if it were left
- * `in_progress`.
- */
 export async function createTerminalRunStatusCheck(params: {
   octokit: RunStatusCheckOctokit;
   owner: string;
@@ -359,18 +260,6 @@ export async function createTerminalRunStatusCheck(params: {
   await params.octokit.rest.checks.create(createParams);
 }
 
-/**
- * Whether this check still needs finalizing.
- *
- * The server-side close-outs are BACKSTOPS: they exist for runs the action could not
- * finalize itself. Firing them unconditionally is actively harmful, because the action
- * writes a richer summary than they can — it knows the review URL, they do not — so a
- * blind re-PATCH silently strips that link seconds after it appears. It also resets
- * `completed_at`, discarding the duration GitHub renders as "Successful in 2m".
- *
- * Returns false when GitHub cannot be reached: a backstop that cannot confirm the check
- * is unfinished must not overwrite a good one.
- */
 export async function runStatusCheckNeedsFinalizing(params: {
   octokit: RunStatusCheckOctokit;
   owner: string;

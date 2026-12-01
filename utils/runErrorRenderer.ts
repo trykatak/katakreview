@@ -299,7 +299,7 @@ function formatProviderBillingExhausted(ctx: RenderContext): string {
 
   return renderFailure({
     headline: `Your ${ctx.account.phrase} is out of credit.`,
-    detail: "Top it up, then re-trigger katakpull.",
+    detail: "Top it up, then re-trigger katak.",
     details: providerResponse(ctx),
     links: ctx.account.billingUrl
       ? [{ label: `Top up ${ctx.account.name}`, url: ctx.account.billingUrl }]
@@ -323,7 +323,7 @@ function formatProviderUsageLimit(ctx: RenderContext): string {
   return renderFailure({
     headline: `Your ${ctx.account.phrase} has hit its usage limit.`,
     detail: ctx.account.subscription
-      ? `${resets}It resets on its own, so re-trigger after that, or connect an API key, which katakpull falls back to automatically.`
+      ? `${resets}It resets on its own, so re-trigger after that, or connect an API key, which katak falls back to automatically.`
       : `${resets}Raise the limit with the provider, or re-trigger once it resets.`,
     details: providerResponse(ctx),
     links: [providerLink(ctx.repo.owner), pickModelLink(ctx.repo)],
@@ -417,7 +417,7 @@ function formatNoProviderAvailable(ctx: RenderContext): string {
   return renderFailure({
     headline: "The provider won't serve this model to this account.",
     detail:
-      "It's in the catalog, but this account's plan can't reach it, which often happens when katakpull auto-selects it. Pin a model for this repo, or connect the provider that was picked.",
+      "It's in the catalog, but this account's plan can't reach it, which often happens when katak auto-selects it. Pin a model for this repo, or connect the provider that was picked.",
     details: providerResponse(ctx),
     links: [pickModelLink(ctx.repo), providerLink(ctx.repo.owner)],
   });
@@ -523,9 +523,9 @@ function renderRunErrorBody(ctx: RenderContext): string {
   // a proxy run's key is one Pullfrog minted, so the customer has nothing to rotate.
   if (ctx.routerActive && isApiKeyAuthError(apiKeySource)) {
     return renderFailure({
-      headline: "katakpull's model credential for this run was refused.",
+      headline: "katak's model credential for this run was refused.",
       detail:
-        "This is on katakpull's side, not your key or balance. Re-trigger the run to try again.",
+        "This is on katak's side, not your key or balance. Re-trigger the run to try again.",
       details: providerResponse(ctx),
       links: [SUPPORT_LINK],
     });
@@ -643,5 +643,5 @@ export function isUsageLimitFailure(input: {
 
 export function renderRunError(input: RenderRunErrorInput): RenderedRunError {
   const body = renderRunErrorBody({ ...input, account: resolveAccount(input) });
-  return { summary: `### ❌ katakpull failed\n\n${body}`, comment: body };
+  return { summary: `### ❌ katak failed\n\n${body}`, comment: body };
 }

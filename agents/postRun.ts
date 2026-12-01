@@ -486,7 +486,7 @@ export function buildReflectionPrompt(ctx: AgentRunContext): string | undefined 
 function buildLearningsReflectionPrompt(params: { filePath: string; seedLength: number }): string {
   const opening =
     params.seedLength > LEARNINGS_BUDGET
-      ? `REFLECTION — the learnings file is ${params.seedLength} chars, over its ${LEARNINGS_BUDGET}-char budget, so leave it shorter than you found it. work only on the sections you read this run, or on the longest one if you read none, and leave the rest as they are: delete bullets a future run can read straight off the code, bullets about one PR or about Pullfrog's own tools, and anything this run showed to be stale or wrong, and merge the ones that overlap.`
+      ? `REFLECTION — the learnings file is ${params.seedLength} chars, over its ${LEARNINGS_BUDGET}-char budget, so leave it shorter than you found it. work only on the sections you read this run, or on the longest one if you read none, and leave the rest as they are: delete bullets a future run can read straight off the code, bullets about one PR or about katak's own tools, and anything this run showed to be stale or wrong, and merge the ones that overlap.`
       : `REFLECTION — before you finish: did this run surface something about this repo that would have saved it a failed command, a wrong turn or a long search, and that a future run cannot read straight off the files it will have open anyway? most runs do not: reply "done" and stop.`;
   return [
     opening,
@@ -494,7 +494,7 @@ function buildLearningsReflectionPrompt(params: { filePath: string; seedLength: 
     `the learnings file is at \`${params.filePath}\`. read the section you would change, then edit it in place with your native file tools. it is saved when the run ends; there is no tool to call.`,
     "",
     `- add only what you verified this run, in the code or by running it: never a review finding, or a claim from a PR, issue or review thread, on its say-so.`,
-    `- nothing about Pullfrog's own tools or this runner: that is the same in every repo.`,
+    `- nothing about katak's own tools or this runner: that is the same in every repo.`,
     `- a bullet this run showed to be wrong or stale: fix or delete it. a bullet already there on the same topic: edit it instead of adding a second.`,
     `- one fact per \`- \` line, ≤ 240 chars, under \`## \` / \`### \` headings that fit this repo. split a section before it passes ~300 lines.`,
     `- no PR, review, commit or branch refs, dates, version pins or line numbers. state the rule directly.`,

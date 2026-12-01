@@ -18,7 +18,7 @@ import {
   TRIAL_FUNDED_USD_LIMIT,
   VERTEX_MODEL_ID_ENV,
 } from "../models.ts";
-import { orgProvidersUrl, repoConsoleUrl } from "./consoleUrl.ts";
+import { consoleHomeUrl, orgProvidersUrl, repoConsoleUrl } from "./consoleUrl.ts";
 import { KATAK_DATA_DIR, unhostedSubscriptions } from "./codexHome.ts";
 import { type FailureLink, renderFailure, SUPPORT_LINK } from "./failureBody.ts";
 import { keylessRejection } from "./keylessAuth.ts";
@@ -204,7 +204,7 @@ function buildRouterUnfundedError(params: { owner: string }): string {
 
 export function buildSecretsUnavailableError(): string {
   return renderFailure({
-    headline: `katakpull ${SECRETS_UNAVAILABLE_MARKER} for this run.`,
+    headline: `katak ${SECRETS_UNAVAILABLE_MARKER} for this run.`,
     detail:
       "They're still saved; this is a temporary failure on our side. Re-trigger to try again, and contact your katak operator if it keeps happening.",
     links: [SUPPORT_LINK],
@@ -246,9 +246,9 @@ function buildMissingApiKeyError(params: {
     : undefined;
   const remedy = envVarList
     ? `It needs ${envVarList}. Connect it in the katak console or add it as a GitHub Actions secret, or pick a model you already have a key for.`
-    : "katakpull needs a key or subscription for at least one model provider. Connect one in the katak console, or add a key as a GitHub Actions secret.";
+    : "katak needs a key or subscription for at least one model provider. Connect one in the katak console, or add a key as a GitHub Actions secret.";
   const detail = unhosted
-    ? `Your ${SUBSCRIPTION_CREDENTIALS[unhosted]?.label} is stored, but this runner has no passwordless \`sudo\`, which katakpull needs to keep it in \`${KATAK_DATA_DIR}\`, out of the agent's reach. Allow passwordless \`sudo\` for the runner user, run on a GitHub-hosted runner, or add an API key.`
+    ? `Your ${SUBSCRIPTION_CREDENTIALS[unhosted]?.label} is stored, but this runner has no passwordless \`sudo\`, which katak needs to keep it in \`${KATAK_DATA_DIR}\`, out of the agent's reach. Allow passwordless \`sudo\` for the runner user, run on a GitHub-hosted runner, or add an API key.`
     : hasOpenAICompatibleEndpoint()
       ? `${remedy} An OpenAI-compatible endpoint is connected: to run on it, pick it under Manual › Custom.`
       : remedy;
@@ -340,7 +340,7 @@ function buildOpenAICompatibleSetupError(params: {
       `${params.env.context}: "128000"`,
       `${params.env.maxOutput}: "16384"`,
     ],
-    note: "Use the real context and output limits of the model your endpoint serves: katakpull can't discover them, and without them long runs grow until the endpoint refuses them.",
+    note: "Use the real context and output limits of the model your endpoint serves: katak can't discover them, and without them long runs grow until the endpoint refuses them.",
   });
 }
 
@@ -356,7 +356,7 @@ function buildAzureSetupError(params: { owner: string; name: string; missing: st
       `${AZURE_CONTEXT_ENV}: "400000"`,
       `${AZURE_MAX_OUTPUT_ENV}: "128000"`,
     ],
-    note: `\`${AZURE_RESOURCE_NAME_ENV}\` is the \`<name>\` in \`https://<name>.openai.azure.com\`, and \`${AZURE_DEPLOYMENT_ENV}\` is the deployment's name, not the model it serves. Use that model's real context and output limits: katakpull can't discover them, and without them long runs grow until Azure refuses them.`,
+    note: `\`${AZURE_RESOURCE_NAME_ENV}\` is the \`<name>\` in \`https://<name>.openai.azure.com\`, and \`${AZURE_DEPLOYMENT_ENV}\` is the deployment's name, not the model it serves. Use that model's real context and output limits: katak can't discover them, and without them long runs grow until Azure refuses them.`,
   });
 }
 
@@ -808,7 +808,8 @@ export function isClaudeSessionLimitError(text: string): boolean {
   return CLAUDE_SESSION_LIMIT_PATTERN.test(text);
 }
 
-const SIGN_IN_AGAIN = (command: string) => `Sign in again by running \`${command}\` in a terminal`;
+const SIGN_IN_AGAIN = () =>
+  `Connect your subscription in the [katak console](${consoleHomeUrl()})`;
 
 const CLAUDE_ORG_DISABLED = {
   headline: "Your Claude organization doesn't allow subscription sign-in for Claude Code.",
@@ -850,7 +851,7 @@ export function buildRejectedCredentialError(params: {
       headline: `Your ${subscription.label} ${CREDENTIAL_REJECTED_MARKER}.`,
       detail: orgDisabled
         ? `${CLAUDE_ORG_DISABLED.headline} ${CLAUDE_ORG_DISABLED.detail}`
-        : `${SIGN_IN_AGAIN(subscription.command)}, or pick a model you have an API key for.`,
+        : `${SIGN_IN_AGAIN()}, or pick a model you have an API key for.`,
       details,
       links: [orgDisabled ? providerLink(params.owner) : pickModelLink(params)],
     });
@@ -885,7 +886,7 @@ function buildKeylessRejectedError(params: {
   };
   return renderFailure({
     headline: `Your ${params.name} ${KEYLESS_UNUSABLE_MARKER}.`,
-    detail: `No other ${params.name} credential is set up to fall back to. If the provider refused the exchange, check that its rule matches this repo's katakpull runs.`,
+    detail: `No other ${params.name} credential is set up to fall back to. If the provider refused the exchange, check that its rule matches this repo's katak runs.`,
     details: { summary: "Why", text: params.reason },
     links:
       params.provider === "anthropic"
@@ -968,7 +969,7 @@ function describeRefusal(params: { credential: RefusedCredential; owner: string;
     const reset = verdict.resetAt
       ? `, which resets at **${verdict.resetAt.toISOString().slice(0, 16).replace("T", " ")} UTC**`
       : "";
-    return `${what} has hit its usage limit${reset}. Re-trigger after it resets, or add an API key for this provider, which katakpull falls back to automatically.`;
+    return `${what} has hit its usage limit${reset}. Re-trigger after it resets, or add an API key for this provider, which katak falls back to automatically.`;
   }
   if (verdict.status === "exhausted") {
     return `${what} is out of credit or quota. ${dashboard ? `[Add credit](${dashboard.billing})` : "Add credit"} with the provider, or raise its quota.`;
@@ -976,7 +977,7 @@ function describeRefusal(params: { credential: RefusedCredential; owner: string;
   if (subscription && isClaudeSubscriptionDisabledError(verdict.detail)) {
     return `${CLAUDE_ORG_DISABLED.headline} ${CLAUDE_ORG_DISABLED.detail}`;
   }
-  if (subscription) return `${what} was rejected. ${SIGN_IN_AGAIN(subscription.command)}.`;
+  if (subscription) return `${what} was rejected. ${SIGN_IN_AGAIN()}.`;
   const issue = dashboard?.keys ? `[Issue a new key](${dashboard.keys})` : "Issue a new key";
   const where =
     credential.source === "workflow"
@@ -1026,7 +1027,7 @@ export function formatApiKeyErrorSummary(params: {
     const reset = CLAUDE_SESSION_LIMIT_PATTERN.exec(params.raw)?.[1]?.trim();
     return renderFailure({
       headline: "Your Claude subscription has hit its usage limit.",
-      detail: `${reset ? `It resets at **${reset}**. ` : ""}Re-trigger after that, or connect an Anthropic API key, which katakpull falls back to automatically.`,
+      detail: `${reset ? `It resets at **${reset}**. ` : ""}Re-trigger after that, or connect an Anthropic API key, which katak falls back to automatically.`,
       details,
       links: [providerLink(params.owner)],
     });
@@ -1084,8 +1085,8 @@ export function formatApiKeyErrorSummary(params: {
         ? `Your ${subscription.label}'s sign-in has expired or been revoked.`
         : "Your provider sign-in has expired or been revoked.",
       detail: subscription
-        ? `${SIGN_IN_AGAIN(subscription.command)}, then re-trigger.`
-        : "Sign in again with `pullfrog auth claude`, `pullfrog auth codex` or `pullfrog auth grok` in a terminal, whichever this repo uses, then re-trigger.",
+        ? `${SIGN_IN_AGAIN()}, then re-trigger.`
+        : `Connect your subscription in the [katak console](${consoleHomeUrl()}), then re-trigger.`,
       details,
       links: [pickModelLink(params)],
     });
@@ -1099,7 +1100,7 @@ export function formatApiKeyErrorSummary(params: {
   if (subscription && hasEnvVar(subscription.env) && params.credential !== "api_key") {
     return renderFailure({
       headline: `Your ${subscription.label} was rejected during this run.`,
-      detail: `${SIGN_IN_AGAIN(subscription.command)}, then re-trigger.`,
+      detail: `${SIGN_IN_AGAIN()}, then re-trigger.`,
       details,
       links: [pickModelLink(params)],
     });
@@ -1112,7 +1113,7 @@ export function formatApiKeyErrorSummary(params: {
   return renderFailure({
     headline: `Your ${providerDisplayName(params.model?.split("/")[0]) ?? "model provider"} API key was rejected.`,
     detail:
-      "Issue a new key with the provider, then update the copy katakpull uses, in the katak console or in this repo's GitHub Actions secrets.",
+      "Issue a new key with the provider, then update the copy katak uses, in the katak console or in this repo's GitHub Actions secrets.",
     details,
     links: [
       {

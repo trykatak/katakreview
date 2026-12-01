@@ -22,9 +22,9 @@ describe("renderRunError BYOK provider billing exhausted (#835)", () => {
     });
     expect(result.summary).toContain("Your DeepSeek account is out of credit");
     expect(result.summary).toContain("https://platform.deepseek.com/top_up");
-    expect(result.summary).toContain("### ❌ katakpull failed");
+    expect(result.summary).toContain("### ❌ katak failed");
     expect(result.comment).toContain("Your DeepSeek account is out of credit");
-    expect(result.comment).not.toContain("### ❌ katakpull failed");
+    expect(result.comment).not.toContain("### ❌ katak failed");
   });
 
   it("matches Anthropic 'credit balance is too low' (#835 Anthropic case)", () => {
@@ -75,7 +75,7 @@ describe("renderRunError ProviderModelNotFoundError (#816)", () => {
     });
     expect(result.comment).toContain("isn't in OpenCode's catalog");
     expect(result.comment).toContain("retired-free-model");
-    expect(result.summary).toBe(`### ❌ katakpull failed\n\n${result.comment}`);
+    expect(result.summary).toBe(`### ❌ katak failed\n\n${result.comment}`);
   });
 
   it("renders the same classifier when big-pickle is missing from opencode catalog", () => {
@@ -192,7 +192,7 @@ describe("renderRunError credential pool refusal (#1473)", () => {
         routerActive: false,
       });
       expect(result.comment).toBe(body);
-      expect(result.summary).toBe(`### ❌ katakpull failed\n\n${body}`);
+      expect(result.summary).toBe(`### ❌ katak failed\n\n${body}`);
       expect(body).toContain(credential.verdict.detail);
     }
   );
@@ -200,7 +200,7 @@ describe("renderRunError credential pool refusal (#1473)", () => {
   it("gives each verdict the remedy its credential kind calls for", () => {
     const body = build(variants);
     expect(body).toContain("which resets at **2026-10-06 14:00 UTC**");
-    expect(body).toContain("`pullfrog auth codex`");
+    expect(body).toContain("[katak console](https://katak.review/dashboard)");
     expect(body).toContain("https://platform.openai.com/api-keys");
     expect(body).toContain("update it in [the katak console](");
     expect(body).toContain("doesn't allow subscription sign-in for Claude Code");

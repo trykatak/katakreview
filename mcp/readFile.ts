@@ -83,14 +83,14 @@ export function ReadFileTool(ctx: ToolContext) {
     name: "read_file",
     description:
       "Read a file (numbered lines) or list a directory. Reaches the repository checkouts and the " +
-      "files Pullfrog tools hand you (diffs, CI logs, review threads, the summary and learnings files).",
+      "files katak tools hand you (diffs, CI logs, review threads, the summary and learnings files).",
     parameters: ReadFile,
     execute: execute(async (params) => {
       const requested = resolve(primaryRepoState(ctx.toolState).dir, params.path);
       const real = realpathSync(requested);
       if (!isReadable(ctx, real)) {
         throw new Error(
-          `${params.path} is not readable: read_file reaches the checkouts (except .git/config) and the files Pullfrog tools handed over`
+          `${params.path} is not readable: read_file reaches the checkouts (except .git/config) and the files katak tools handed over`
         );
       }
       const fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);

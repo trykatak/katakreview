@@ -122,9 +122,9 @@ export function getPathSandbox(params?: { cwd: string | undefined }): PathSandbo
 /** the comment for a CI runner where neither this nor the namespace sandbox works. */
 export function unsandboxedRunnerSummary(namespaceError: string | undefined): string {
   return renderFailure({
-    headline: "This runner cannot sandbox katakpull's git commands",
+    headline: "This runner cannot sandbox katak's git commands",
     detail:
-      "katakpull runs each git command in a PID namespace or, where the runner allows none, in Landlock on Linux or Seatbelt on macOS. Neither works here, so the run stopped before the agent started.",
+      "katak runs each git command in a PID namespace or, where the runner allows none, in Landlock on Linux or Seatbelt on macOS. Neither works here, so the run stopped before the agent started.",
     error: [namespaceError, probeError].filter(Boolean).join("\n") || undefined,
   });
 }
