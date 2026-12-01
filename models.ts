@@ -119,7 +119,8 @@ export interface ProviderConfig {
   envVars: readonly string[];
   /** the subset of `envVars` that are secrets a credential pool may choose
    * between or displace; the rest is endpoint config that must survive a
-   * credential swap. absent means every name in `envVars` is a credential. */
+   * credential swap. absent means every name in `envVars` is a credential.
+   * Self-host copy of an upstream fix; drop it and `getModelCredentialVars()` when an upstream sync brings an equivalent. Record: `docs/upstream/credential-pool-displacement.md`. */
   credentials?: readonly string[];
   /** credentials authored only via `pullfrog auth <provider>` — never
    * user-facing in `init`, never documented as a manual GHA secret. counted
@@ -1746,7 +1747,8 @@ export function getModelEnvVars(slug: string): string[] {
 /** credential names a pool may select and displace. `envVars` is the auth
  * heuristic and includes endpoint config for BYOK-endpoint providers. a
  * provider `credentials` list wins over model-level `ModelDef.envVars`; there
- * is no model-level `credentials` override. unknown providers return `[]`. */
+ * is no model-level `credentials` override. unknown providers return `[]`.
+ * Self-host copy of an upstream fix; drop it and `getModelCredentialVars()` when an upstream sync brings an equivalent. Record: `docs/upstream/credential-pool-displacement.md`. */
 export function getModelCredentialVars(slug: string): string[] {
   const parsed = parseModel(slug);
   const providerConfig = getProviderConfig(parsed.provider);
