@@ -3,7 +3,7 @@ import { autoSelectModel } from "../agents/opencodeShared.ts";
 import type { ShellPermission } from "../external.ts";
 import {
   CLAUDE_CODE_ONLY_CREDENTIALS,
-  getModelEnvVars,
+  getModelCredentialVars,
   getModelProvider,
   getProviderGatewayUrl,
   modelAliases,
@@ -171,7 +171,7 @@ export async function selectConfiguredCredential(input: {
   const model = input.model;
   if (!access || !model?.includes("/") || getProviderGatewayUrl(model)) return false;
   const subscription = subscriptionForModel(model);
-  const names = getModelEnvVars(model).filter((name) => name !== subscription);
+  const names = getModelCredentialVars(model).filter((name) => name !== subscription);
   if (subscription) names.unshift(subscription);
   // a subscription this runner cannot install would displace a working API key, then fail as no key.
   // so would a Claude one under PULLFROG_AGENT=opencode, which reads only ANTHROPIC_API_KEY
