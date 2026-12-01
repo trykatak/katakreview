@@ -83,7 +83,7 @@ function context(candidates: CredentialCandidate[]): RunContextData {
       signedCommits: false,
       repoIntelligence: false,
       botLogin: "pullfrog[bot]",
-      botUserId: "332792006",
+      botUserId: "226033991",
       progressComments: true,
       statusChecks: true,
       approvalCheck: false,
